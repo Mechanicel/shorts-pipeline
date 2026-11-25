@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Iterator
 
+from . import styles
 from .config import get_channel, load_settings
 from .db import Database, Status
 from .logging_setup import setup_logging
@@ -72,7 +73,7 @@ def cmd_pipeline(args, settings) -> int:
         channel = replace(channel, max_videos_per_run=args.limit,
                           max_new_topics_per_run=min(channel.max_new_topics_per_run, args.limit * 4))
     pipe = Pipeline(settings, channel, db, dry_run=args.dry_run)
-    pipe.style_pick = args.style if args.style in ("v2", "v3") else None
+    pipe.style_pick = None if args.style == "auto" else args.style
     report = pipe.run()
     for v in report.videos:  # relativer Pfad statt Container-Pfad; "#ID" verlinkt das Webinterface
         rel = v.relative_to(settings.root) if v.is_relative_to(settings.root) else v
@@ -321,7 +322,7 @@ def cmd_preview(args, settings) -> int:
     slug = _re.sub(r"[^a-z0-9]+", "-", args.url.lower().rstrip("/").split("/")[-1])[:40]
     out_root = settings.output_dir / "preview" / slug
     results = {}
-    for style in (args.only,) if args.only else ("v2", "v3"):
+    for style in (args.only,) if args.only else styles.creatable_keys():
         st = replace(settings, style_mode=style, output_dir=out_root / style)
         mem = Database(":memory:")
         tid = mem.add_topic(ch.key, args.url, args.source or "Vorschau", args.title or args.url,
@@ -436,8 +437,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sp = add("pipeline", cmd_pipeline, "Quellen abrufen, Skripte schreiben, Videos rendern", dry=True)
     sp.add_argument("--limit", type=int, default=0, help="max. Anzahl Videos in diesem Lauf")
-    sp.add_argument("--style", choices=["auto", "v2", "v3"], default="auto",
-                    help="Stil für alle Videos dieses Laufs (auto = STYLE_MODE aus .env)")
+    sp.add_argument("--style", choices=["auto", *styles.creatable_keys()], default="auto",
+                    help="Stil für alle Videos dieses Laufs (auto = aktive Stile aus den Einstellungen abwechselnd)")
     add("collect", cmd_collect, "nur Quellen abrufen")
     add("status", cmd_status, "Anzahl Themen je Status", dry=True)
     sp = add("upload", cmd_upload, "fällige Videos: Upload-Paket an Telegram (manual) bzw. YouTube-Upload (api)",
@@ -464,14 +465,14 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("url")
     sp.add_argument("--title", default="")
     sp.add_argument("--source", default="")
-    sp.add_argument("--only", choices=["v2", "v3"], help="nur eine Fassung erzeugen")
+    sp.add_argument("--only", choices=styles.creatable_keys(), help="nur eine Fassung erzeugen")
     add("bot", cmd_bot, "Telegram-Review-Bot (dauerhaft)", channel=False)
     sp = add("web", cmd_web, "Webinterface + Zeitplan (dauerhaft)", channel=False)
     sp.add_argument("--port", type=int, default=8080)
     add("web-reset-password", cmd_web_reset_password, "Webinterface-Passwort zurücksetzen", channel=False)
     sp = add("regenerate", cmd_regenerate, "Thema mit neuem Skript + Video neu einreihen", channel=False)
     sp.add_argument("topic_id", type=int)
-    sp.add_argument("--style", choices=["v2", "v3"], help="beim Neuerzeugen diesen Stil verwenden")
+    sp.add_argument("--style", choices=styles.creatable_keys(), help="beim Neuerzeugen diesen Stil verwenden")
     add("auth-check", cmd_auth_check, "YouTube-Token prüfen (ohne Quota)")
     add("refresh-dates", cmd_refresh_dates, "fehlende Quelldaten offener Themen nachtragen")
     sp = add("retry", cmd_retry, "Thema im Status 'fehler' erneut einreihen", channel=False)

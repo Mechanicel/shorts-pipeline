@@ -4,39 +4,22 @@
   <div><h1>Freigabe</h1><p class="sub">{{ waiting|length }} {{ "Video wartet" if waiting|length == 1 else "Videos warten" }} · {{ approved|length }} bereit zum Hochladen</p></div>
 </div>
 
-{% for t in waiting %}{% set s = t.script or {} %}{% set badges = warning_badges(t) %}
+{% for t in waiting %}{% set s = t.script or {} %}{% set badges = warning_badges(t) %}{% set style = style_of(t) %}
 <article class="card" id="t{{ t.id }}" style="display:grid;grid-template-columns:200px 1fr;gap:24px">
   <div class="stack-16">
     <video class="preview" src="/media/{{ t.id }}.mp4" controls preload="metadata"></video>
-    {% if s.get("style") == "v3-merkliste" %}<a href="/media/{{ t.id }}/board.png" target="_blank"><img class="board" src="/media/{{ t.id }}/board.png" alt="Tafel von #{{ t.id }}"></a>{% endif %}
+    {% if style.has_board %}<a href="/media/{{ t.id }}/board.png" target="_blank"><img class="board" src="/media/{{ t.id }}/board.png" alt="Tafel von #{{ t.id }}"></a>{% endif %}
   </div>
   <div>
-    <div class="row" style="margin-bottom:8px">{{ ui.style("v3" if s.get("style") == "v3-merkliste" else "v2" if s.get("style") == "v2-hook-frame0" else "v1") }}
+    <div class="row" style="margin-bottom:8px">{{ ui.style(style.key) }}
       {% if t.status == "video" %}{{ ui.badge("neu", "noch nicht in Telegram") }}{% endif %}
       {% for b in badges %}{{ ui.badge("wartet", b) }}{% endfor %}</div>
     <h2 style="margin-bottom:4px">#{{ t.id }} {{ s.get("title", t.title) }}</h2>
     <p class="muted">{{ t.source_name }} · Quelle {{ source_date_label(t.published_at) }} · <a href="{{ t.url }}" target="_blank" rel="noopener">Quelle öffnen</a>
-      {% if s.get("style") != "v3-merkliste" %} · {{ word_count(s.get("narration","")) }} Wörter{% endif %} · Kosten {{ format_cost(t.cost_json, eur) }}</p>
+      {% if style.shows_word_count %} · {{ word_count(s.get("narration","")) }} Wörter{% endif %} · Kosten {{ format_cost(t.cost_json, eur) }}</p>
     {% if t.note %}<p class="note">{{ t.note }}</p>{% endif %}
 
-    {% if s.get("style") == "v3-merkliste" %}
-      <p>{{ s.get("narration","") }}</p>
-      <div class="table-card"><table>
-        <thead><tr><th>Punkt</th><th>Änderung</th><th>Status</th></tr></thead>
-        <tbody>{% for it in s.get("items", []) %}<tr>
-          <td data-label="Punkt">{{ it.label }}{% if it.note %}<br><span class="muted">{{ it.note }}</span>{% endif %}</td>
-          <td data-label="Änderung" class="num">{% if it.old_value %}<s class="muted">{{ it.old_value }}</s> → {% endif %}<b style="font-weight:500">{{ it.new_value }}</b></td>
-          <td data-label="Status">{{ ui.law(it.status) }}</td></tr>
-          <tr><td colspan="3" class="muted" data-label="Beleg">„{{ it.evidence }}“</td></tr>{% endfor %}</tbody>
-      </table></div>
-      <p class="muted" style="margin-top:12px">{{ s.get("cta","") }} · Hintergrund: {{ s.get("background_query","") }}</p>
-    {% else %}
-      <p>{{ s.get("narration","") }}</p>
-      <p class="muted">Grafik: {% if s.get("date_label") %}{{ s.date_label }} · {% endif %}{% for f in s.get("key_facts", []) %}{{ f.value }} = {{ f.label }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
-      <details><summary>Belege ({{ s.get("evidence", [])|length }})</summary>
-        <ul style="margin:0;padding-left:20px">{% for e in s.get("evidence", []) %}<li style="margin-bottom:8px">{{ e.claim }}<br><span class="muted">„{{ e.quote }}“</span></li>{% endfor %}</ul>
-      </details>
-    {% endif %}
+    {% include style.card_template %}
     <details style="margin-top:12px"><summary>YouTube-Titel, Beschreibung, Hashtags</summary>
       <form method="post" action="/topics/{{ t.id }}/meta" class="fields">
         <input type="hidden" name="next" value="/freigabe#t{{ t.id }}">

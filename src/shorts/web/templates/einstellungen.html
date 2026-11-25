@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Einstellungen{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Einstellungen</h1><p class="sub">Zeitplan für Erstellen und Hochladen, Veröffentlichungstermine, Passwort</p></div></div>
+<div class="page-head"><div><h1>Einstellungen</h1><p class="sub">Zeitplan für Erstellen und Hochladen, Stile, Veröffentlichungstermine, Passwort</p></div></div>
 {% if balance %}<p class="flash warn">{{ balance }}</p>{% endif %}
 
 <form method="post" action="/einstellungen">
@@ -23,6 +23,16 @@
       {% if next_runs.upload %}<span class="muted"> · nächster Lauf {{ next_runs.upload }}</span>{% endif %}
       <div class="row-12" style="margin-top:16px"><label for="upload_time">Uhrzeit</label> <input type="time" id="upload_time" name="upload_time" value="{{ sched.upload.time }}" required></div>
       <p class="muted" style="margin:12px 0 0">YouTube setzt das Upload-Kontingent um Mitternacht Pacific Time zurück, derzeit {{ reset_time }} Uhr deutscher Zeit</p>
+    </section>
+
+    <section class="card" style="grid-column:1 / -1">
+      <h2>Stile</h2>
+      <input type="hidden" name="styles_sent" value="1">
+      <p class="muted">Bei „Abwechselnd“ und im Zeitplan bekommt jedes neue Video den bisher seltensten der ausgewählten Stile. Von Hand lässt sich beim Erstellen jeder Stil wählen</p>
+      <div class="stack-16" style="margin-top:12px">{% for st in all_styles %}
+        <label style="display:flex;gap:12px;align-items:flex-start"><input type="checkbox" name="style_{{ st.key }}" {% if st.key in active_styles %}checked{% endif %} style="margin-top:4px">
+          <span><b style="font-weight:500">{{ st.label }}</b><br><span class="muted">{{ st.description_hint }}</span></span></label>{% endfor %}
+      </div>
     </section>
 
     <section class="card" style="grid-column:1 / -1">
@@ -57,6 +67,5 @@
   </form>
   <p class="muted" style="margin:12px 0 0">Passwort vergessen? Auf dem Server: <code>docker compose run --rm job web-reset-password</code></p>
 </section>
-<p class="muted section">Der Zeitplan läuft im Webinterface. Die früheren systemd-Timer auf dem Server sind deaktiviert, eingeschaltet würden Erstellen und Upload doppelt laufen</p>
-<style>@media (max-width:900px) { .settings-grid { grid-template-columns:1fr !important; } }</style>
+<style>.settings-grid > .card + .card { margin-top:0; } @media (max-width:900px) { .settings-grid { grid-template-columns:1fr !important; } }</style>
 {% endblock %}

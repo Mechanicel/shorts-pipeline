@@ -1,0 +1,12 @@
+{# Freigabe-Karte: Inhalt für Stil v3 Merkliste. Verfügbar: t (Topic), s (Skript-dict), ui (Makros). #}
+{% import "_macros.html" as ui %}
+<p>{{ s.get("narration","") }}</p>
+<div class="table-card"><table>
+  <thead><tr><th>Punkt</th><th>Änderung</th><th>Status</th></tr></thead>
+  <tbody>{% for it in s.get("items", []) %}<tr>
+    <td data-label="Punkt">{{ it.label }}{% if it.note %}<br><span class="muted">{{ it.note }}</span>{% endif %}</td>
+    <td data-label="Änderung" class="num">{% if it.old_value %}<s class="muted">{{ it.old_value }}</s> → {% endif %}<b style="font-weight:500">{{ it.new_value }}</b></td>
+    <td data-label="Status">{{ ui.law(it.status) }}</td></tr>
+    <tr><td colspan="3" class="muted" data-label="Beleg">„{{ it.evidence }}“</td></tr>{% endfor %}</tbody>
+</table></div>
+<p class="muted" style="margin-top:12px">{{ s.get("cta","") }} · Hintergrund: {{ s.get("background_query","") }}</p>

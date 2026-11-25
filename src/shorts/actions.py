@@ -61,7 +61,8 @@ def update_metadata(db: Database, topic_id: int, title: str, description: str, h
 def regenerate(settings: Settings, db: Database, topic_id: int, style_pick: str | None = None) -> Topic:
     """Thema (wartend/abgelehnt/fehler) mit neuem Skript + Video neu einreihen; style_pick 'v2'/'v3' erzwingt
     den Stil, None = automatisch."""
-    if style_pick not in (None, "v2", "v3"):
+    from . import styles
+    if style_pick is not None and style_pick not in styles.creatable_keys():
         raise ValueError(f"Unbekannter Stil '{style_pick}'.")
     t = db.get(topic_id)
     if t.status in (Status.WARTET, Status.VIDEO):

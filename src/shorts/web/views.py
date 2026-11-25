@@ -9,12 +9,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from html import escape
 
+from .. import styles as _styles
 from ..db import Database, Status, Topic
 from ..upload import BERLIN, WOCHENTAGE, upcoming_free_slots
 
-STYLE_SHORT = {"v1": "v1", "v2-hook-frame0": "v2", "v3-merkliste": "v3"}
-STYLE_LONG = {"v1": "v1 · Start", "v2-hook-frame0": "v2 · Hook-Tafel", "v3-merkliste": "v3 · Merkliste"}
-STYLE_COLORS = {"v1": "#94a3b8", "v2": "#0b1f3a", "v3": "#d4a017"}
+# Anzeigenamen und Farben kommen aus dem Stil-Register (shorts/styles)
+STYLE_SHORT = {s.db_value: s.key for s in _styles.registry().values()}   # "v3-merkliste" → "v3"
+STYLE_LONG = {s.db_value: s.label for s in _styles.registry().values()}  # "v3-merkliste" → "v3 · Merkliste"
+STYLE_COLORS = {s.key: s.color for s in _styles.registry().values()}    # "v3" → Diagrammfarbe
 
 
 # ------------------------------------------------------------------ Datum
@@ -52,7 +54,7 @@ def fmt_rel(iso: str | None, now: datetime | None = None) -> str:
 
 
 def style_key(topic: Topic) -> str:
-    return topic.style or (topic.script or {}).get("style") or "v1"
+    return _styles.of_topic(topic).db_value
 
 
 # ------------------------------------------------------------------ Status (eine Quelle für alle Badges)

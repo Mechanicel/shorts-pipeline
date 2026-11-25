@@ -1,0 +1,6 @@
+{# Freigabe-Karte: Inhalt für Stil v2 Hook-Tafel. Verfügbar: t (Topic), s (Skript-dict), ui (Makros). #}
+<p>{{ s.get("narration","") }}</p>
+<p class="muted">Grafik: {% if s.get("date_label") %}{{ s.date_label }} · {% endif %}{% for f in s.get("key_facts", []) %}{{ f.value }} = {{ f.label }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+<details><summary>Belege ({{ s.get("evidence", [])|length }})</summary>
+  <ul style="margin:0;padding-left:20px">{% for e in s.get("evidence", []) %}<li style="margin-bottom:8px">{{ e.claim }}<br><span class="muted">„{{ e.quote }}“</span></li>{% endfor %}</ul>
+</details>

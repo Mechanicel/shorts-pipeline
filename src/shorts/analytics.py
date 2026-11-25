@@ -110,7 +110,8 @@ def latest_stats(db: Database) -> dict[int, dict]:
 
 
 def style_of(topic) -> str:
-    return topic.style or (topic.script or {}).get("style") or "v1"
+    from . import styles
+    return styles.of_topic(topic).db_value
 
 
 def style_comparison(db: Database, channel: str, duration_of: Callable[[str], float] | None = None) -> list[dict]:

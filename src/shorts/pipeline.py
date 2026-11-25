@@ -10,21 +10,16 @@ from pathlib import Path
 
 from . import sample_data
 from .config import ChannelConfig, Settings
-from .costs import per_minute_cost
 from .db import Database, Status, Topic
 from .notify import notify
-from .backgrounds import pick_background, pick_topic_image
-from .merkliste import (MAX_SECONDS, STYLE_V2, STYLE_V3, render_v3, script_json_v3, status_warnings,
-                        unverified_items)
-from .render import RenderJob, probe_duration, render
-from .script import (SCRIPT_STYLE, hook_of, ClaudeScriptWriter, SampleScriptWriter, ScriptWriter, unverified_numbers,
-                     unverified_quotes)
+from . import styles
+from .render import probe_duration
+from .script import ClaudeScriptWriter, SampleScriptWriter, ScriptWriter
 from .result import ERROR, OK, WARN, plural, report as report_result
 from .sources import collect_topics, fetch_article
 from .triage import (Candidate, HaikuTriage, PassAllTriage, Triage, Verdict, covered_listing, prefilter_reason,
                      similar_scripts)
-from .subtitles import estimate_timings, hook_window, split_words, whisper_timings
-from .tts import TTSEngine, apply_speed, get_tts
+from .tts import TTSEngine, get_tts
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +45,6 @@ def source_age_problem(date_str: str | None, today: datetime) -> str | None:
     return None
 
 
-V3_IMPOSSIBLE = "v3 nicht möglich:"
 
 @dataclass
 class RunReport:
@@ -65,21 +59,22 @@ class RunReport:
     discard_reasons: list[str] = field(default_factory=list)
     discard_examples: list[str] = field(default_factory=list)
     checked: int = 0  # Themen, die das Skript-Modell bekommen hat
-    style_skipped: list[str] = field(default_factory=list)  # fester Stil (v3) passte nicht → kein Ersatz-Video
+    style_skipped: list[str] = field(default_factory=list)  # fest gewählter Stil passte nicht → kein Ersatz-Video
+    skipped_style: str = ""  # Kurzname dieses Stils (für die Meldung)
 
     def result(self) -> tuple[str, str]:
         """(Status, Zusammenfassung) für result.report – ✅ nur, wenn Videos entstanden sind."""
         from collections import Counter
         why = ", ".join(f"{n}× {r}" for r, n in Counter(self.discard_reasons).items())
-        unfit = (f"{plural(len(self.style_skipped), 'Thema', 'Themen')} ohne Liste für v3"
+        unfit = (f"{plural(len(self.style_skipped), 'Thema passt', 'Themen passen')} nicht zu {self.skipped_style}"
                  if self.style_skipped else "")
         if not self.rendered and not self.errors:
             if not self.discarded and not self.checked:
                 return WARN, "Kein Video: keine offenen Themen – neue Meldungen der Quellen abwarten."
             if self.style_skipped:
-                return WARN, ("Kein Video: kein Thema passt zu v3 (" + unfit
+                return WARN, (f"Kein Video: kein Thema passt zu {self.skipped_style} (" + unfit
                               + (f", {self.discarded} verworfen: {why}" if self.discarded else "")
-                              + "). Die Themen bleiben für v2 oder „Abwechselnd“ erhalten.")
+                              + "). Die Themen bleiben für andere Stile oder „Abwechselnd“ erhalten.")
             return WARN, f"Kein Video: {plural(self.discarded, 'Thema', 'Themen')} geprüft und verworfen ({why})."
         text = (f"{plural(self.rendered, 'Video', 'Videos')} erstellt, {self.discarded} verworfen"
                 + (f" ({why})" if why else "") + (f", {unfit}" if unfit else "")
@@ -204,8 +199,9 @@ class Pipeline:
         budget_calls = self.ch.max_new_topics_per_run
         ready = [self.db.get(t.id) for t in kept]
         ready = [t for t in ready if t.status == Status.NEU and (t.prev_status or (t.triage or "").startswith("ok"))]
-        if self.style_pick == "v3":  # schon festgestellt, dass keine Liste möglich ist → nicht erneut bezahlen
-            ready = [t for t in ready if not (t.note or "").startswith(V3_IMPOSSIBLE)]
+        if self.style_pick:  # schon festgestellt, dass das Thema nicht zum Stil passt → nicht erneut bezahlen
+            unfit = styles.get(self.style_pick).unfit_note("")
+            ready = [t for t in ready if not (t.note or "").startswith(unfit)]
         ready.sort(key=lambda t: (t.prev_status is None, -_score(t)))
         for topic in ready:
             if budget_calls <= 0 or report.scripted >= target:
@@ -239,69 +235,66 @@ class Pipeline:
         covered = self._covered(exclude=topic.id)
         args = dict(headline=topic.title, url=topic.url, source_name=topic.source_name, text=text,
                     source_date=(date_str or "unbekannt")[:10], covered=covered_listing(covered))
-        fallback_note = None
         if self.style_pick and not topic.style_pick:  # von Hand gewählt → am Thema merken (Statistik)
             self.db.update_fields(topic.id, style_pick=self.style_pick)
             topic = self.db.get(topic.id)
-        if self.choose_style(topic) == STYLE_V3 and hasattr(self.writer, "write_v3"):
-            try:
-                merk = self.writer.write_v3(**args)
-            finally:
-                self._book_writer_cost(topic, report)
-            if merk.discard:
-                self.db.update_fields(topic.id, source_text=text)
-                dup = merk.discard_reason.lower().startswith("dublette")
-                self._discard(topic, report, "Dublette" if dup else "Skript-Prüfung: kein passendes Thema",
-                              f"Claude: {merk.discard_reason}")
+        style = self.choose_style(topic)
+        if not style.supported(self.writer):
+            style = self._fallback_style(style)
+        fallback_note = None
+        draft = self._write(style, topic, args, text, report)
+        if draft.kind == "unfit":
+            if self.style_pick or topic.style_pick:  # Stil von Hand gewählt → kein Ersatz-Video in anderem Stil
+                self._style_unfit(topic, text, style, draft.reason, report)
                 return True
-            if merk.list_possible:
-                self._save_v3(topic, merk, text, covered, report)
-                return True
-            reason = merk.list_impossible_reason or "zu wenige listenfähige Fakten"
-            if self.style_pick or topic.style_pick:  # Stil von Hand gewählt → kein Ersatz-Video als v2
-                self._style_unfit(topic, text, reason, report)
-                return True
-            fallback_note = f"{V3_IMPOSSIBLE} {reason}"
-            log.info("#%s %s – läuft als v2", topic.id, fallback_note)
-        try:
-            script = self.writer.write(**args)
-        finally:  # auch fehlgeschlagene/verworfene Versuche kosten Geld
-            self._book_writer_cost(topic, report)
-        if script.discard:
+            fallback_note = style.unfit_note(draft.reason)
+            style = self._fallback_style(style)
+            log.info("#%s %s – läuft als %s", topic.id, fallback_note, style.key)
+            draft = self._write(style, topic, args, text, report)
+        if draft.kind in ("discard", "unfit"):
             self.db.update_fields(topic.id, source_text=text)
-            dup = script.discard_reason.lower().startswith("dublette")
+            dup = draft.reason.lower().startswith("dublette")
             self._discard(topic, report, "Dublette" if dup else "Skript-Prüfung: kein passendes Thema",
-                          f"Claude: {script.discard_reason}")
+                          f"Claude: {draft.reason}")
             return True
-        warnings = []
-        data = script.model_dump()
-        if similar := similar_scripts(data, covered):
+        warnings = ([fallback_note] if fallback_note else []) + draft.warnings
+        if similar := similar_scripts(draft.data, covered):
             titles = {tid: s.get("title", "") for tid, s in covered}
             warnings.append("Ähnliches Thema schon vorhanden: " + " | ".join(f"#{i} {titles[i]}" for i in similar))
-        if missing := unverified_quotes(script, text):
-            warnings.append("Zitate nicht wörtlich im Quelltext: " + " | ".join(missing))
-        if numbers := unverified_numbers(script, text):
-            warnings.append("Grafik-Zahlen nicht im Quelltext: " + " | ".join(numbers))
-        if fallback_note:
-            warnings.insert(0, fallback_note)
-        note = "\n⚠️ ".join(warnings) or None
-        data["style"] = SCRIPT_STYLE  # Variante merken, um später Varianten in Analytics vergleichen zu können
+        draft.data["style"] = style.db_value
         self.db.transition(topic.id, Status.SKRIPT, source_text=text,
-                           script_json=json.dumps(data, ensure_ascii=False, indent=2), note=note, style=SCRIPT_STYLE)
+                           script_json=json.dumps(draft.data, ensure_ascii=False, indent=2),
+                           note="\n⚠️ ".join(warnings) or None, style=style.db_value)
         report.scripted += 1
         return True
 
-    def _style_unfit(self, topic: Topic, text: str, reason: str, report: RunReport) -> None:
-        """v3 fest gewählt, aber keine Liste möglich. Lauf-Wahl (--style): Thema bleibt offen für v2/automatisch.
-        Thema-Wahl (Neu erzeugen als v3): Fehler mit Klartext, damit es unter „Braucht dich“ auftaucht."""
-        note = f"{V3_IMPOSSIBLE} {reason}"
+    def _write(self, style: styles.Style, topic: Topic, args: dict, text: str, report: RunReport) -> styles.Draft:
+        try:
+            return style.write(self, topic, args, text)
+        finally:  # auch fehlgeschlagene/verworfene Versuche kosten Geld
+            self._book_writer_cost(topic, report)
+
+    def _fallback_style(self, failed: styles.Style) -> styles.Style:
+        """Ersatz, wenn ein Stil nicht passt: zuerst aktive, dann alle Stile, die immer möglich sind."""
+        active = styles.active_keys(self.db, self.ch.key, self.s.style_mode)
+        for key in active + styles.creatable_keys():
+            st = styles.get(key)
+            if st is not failed and st.always_possible and st.supported(self.writer):
+                return st
+        raise RuntimeError(f"Kein Ersatzstil für {failed.key} verfügbar")
+
+    def _style_unfit(self, topic: Topic, text: str, style: styles.Style, reason: str, report: RunReport) -> None:
+        """Stil fest gewählt, passt aber nicht. Lauf-Wahl (--style): Thema bleibt offen für andere Stile.
+        Thema-Wahl (Neu erzeugen als …): Fehler mit Klartext, damit es unter „Braucht dich“ auftaucht."""
+        note = style.unfit_note(reason)
         if self.style_pick:
             self.db.update_fields(topic.id, source_text=text, note=note, style_pick=None)
         else:
             self.db.update_fields(topic.id, source_text=text)
-            self.db.transition(topic.id, Status.FEHLER, note=note + " – Neu erzeugen (automatisch oder als v2)")
+            self.db.transition(topic.id, Status.FEHLER, note=note + " – Neu erzeugen (automatisch oder anderer Stil)")
         log.info("#%s %s – kein Video (Stil fest gewählt)", topic.id, note)
         report.style_skipped.append(f"#{topic.id} {topic.title[:60]} – {reason}")
+        report.skipped_style = style.key
 
     def _book_writer_cost(self, topic: Topic, report: RunReport) -> None:
         for usd in getattr(self.writer, "spent", []):
@@ -309,28 +302,16 @@ class Pipeline:
             report.cost_usd += usd or 0.0
         self.writer.spent = []
 
-    def choose_style(self, topic: Topic | None = None) -> str:
-        """Von Hand gewählter Stil (am Thema oder für den Lauf) vor STYLE_MODE: v2 | v3 | alternate.
-        alternate gibt dem bisher selteneren Stil den Vorzug (bei Gleichstand v3), sodass beide über die Woche
-        gleich oft – und damit an wechselnden Wochentagen – erscheinen."""
-        mode = (topic.style_pick if topic else None) or self.style_pick or self.s.style_mode
-        if mode in ("v2", STYLE_V2):
-            return STYLE_V2
-        if mode in ("v3", STYLE_V3):
-            return STYLE_V3
+    def choose_style(self, topic: Topic | None = None) -> styles.Style:
+        """Von Hand gewählter Stil (am Thema oder für den Lauf) vor den aktiven Stilen aus den Einstellungen.
+        Mehrere aktiv („Abwechselnd“): der bisher seltenste, bei Gleichstand der neueste – so erscheinen alle
+        gleich oft und an wechselnden Wochentagen."""
+        pick = (topic.style_pick if topic else None) or self.style_pick
+        if pick:
+            return styles.get(pick)
+        active = styles.active_keys(self.db, self.ch.key, self.s.style_mode)
         counts = self.db.style_counts(self.ch.key)
-        return STYLE_V3 if counts.get(STYLE_V3, 0) <= counts.get(STYLE_V2, 0) else STYLE_V2
-
-    def _save_v3(self, topic: Topic, merk, text: str, covered: list[tuple[int, dict]], report: RunReport) -> None:
-        data = merk.model_dump()
-        items = data["items"]
-        warnings = unverified_items(items, text) + status_warnings(items, data.get("headline", ""))
-        if similar := similar_scripts(data, covered):
-            titles = {tid: s.get("title", "") for tid, s in covered}
-            warnings.append("Ähnliches Thema schon vorhanden: " + " | ".join(f"#{i} {titles[i]}" for i in similar))
-        self.db.transition(topic.id, Status.SKRIPT, source_text=text, script_json=script_json_v3(merk),
-                           note="\n⚠️ ".join(warnings) or None, style=STYLE_V3)
-        report.scripted += 1
+        return styles.get(min(reversed(active), key=lambda k: counts.get(styles.get(k).db_value, 0)))
 
     def step_render(self, report: RunReport) -> None:
         for topic in self.db.by_status(Status.SKRIPT, self.ch.key, limit=self.ch.max_videos_per_run):
@@ -349,60 +330,7 @@ class Pipeline:
         if out_dir.exists():
             shutil.rmtree(out_dir)  # nur eigene, generierte Zwischendateien dieses Themas
         out_dir.mkdir(parents=True)
-        if script.get("style") == STYLE_V3:
-            return self._render_v3(topic, script, out_dir)
-        narration: str = script["narration"]
-        audio = self.tts.synthesize(narration, out_dir)
-        if self.tts.name == "openai":
-            self._spend(topic.id, "tts", per_minute_cost(probe_duration(audio), self.s.tts_usd_per_min))
-        if abs(self.s.tts_speed - 1.0) > 0.01:  # vor Whisper, damit die Zeitstempel passen
-            audio = apply_speed(audio, self.s.tts_speed)
-        self.db.update_fields(topic.id, audio_path=str(audio))
-        duration = probe_duration(audio)
-        words = split_words(narration)
-        if self.s.subtitle_timing == "whisper" and not self.dry_run and self.s.openai_api_key:
-            timings = whisper_timings(audio, words, self.s.openai_api_key, self.ch.language, duration)
-            self._spend(topic.id, "whisper", per_minute_cost(duration, self.s.whisper_usd_per_min))
-        else:
-            timings = estimate_timings(words, 0.15, max(duration - 0.25, 0.5))
-        (out_dir / "timings.json").write_text(
-            json.dumps([t.__dict__ for t in timings], ensure_ascii=False), encoding="utf-8")
-        bg = pick_background(
-            assets_dir=self.s.assets_dir, cache_dir=self.s.data_dir / "backgrounds", seed=topic.id,
-            pixabay_api_key=None if self.dry_run else self.s.pixabay_api_key,
-            queries=self.ch.background_queries)
-        self.db.update_fields(topic.id, background_credit=bg.credit)
-        hook, hook_end = hook_window(narration, timings)
-        return render(RenderJob(
-            audio=audio, timings=timings, title=script.get("overlay_title") or script["title"],
-            source_url=topic.url, outro=self.ch.outro_text, out_dir=out_dir,
-            background=bg.path, key_facts=script.get("key_facts") or [],
-            date_label=script.get("date_label") or "",
-            badge="TESTVIDEO · DRY-RUN" if self.dry_run else None, hook=hook, hook_end=hook_end))
-
-    def _render_v3(self, topic: Topic, script: dict, out_dir: Path) -> Path:
-        narration = script["narration"]
-        audio = self.tts.synthesize(narration, out_dir, instructions=self.ch.tts_instructions_v3)
-        if self.tts.name == "openai":
-            self._spend(topic.id, "tts", per_minute_cost(probe_duration(audio), self.s.tts_usd_per_min))
-        if abs(self.s.tts_speed_v3 - 1.0) > 0.01:
-            audio = apply_speed(audio, self.s.tts_speed_v3)
-        speech = probe_duration(audio)
-        limit = MAX_SECONDS - 1.0  # mindestens 1 s Lesezeit nach dem letzten Wort
-        if speech > limit:  # hart auf 12 s begrenzt: leicht beschleunigen statt abschneiden
-            factor = speech / (limit - 0.3)
-            if factor > 1.25:
-                raise RuntimeError(f"Sprechtext zu lang für v3 ({speech:.1f}s)")
-            audio = apply_speed(audio, factor)
-            speech = probe_duration(audio)
-        self.db.update_fields(topic.id, audio_path=str(audio))
-        words = split_words(narration)
-        hook_words = len(split_words(hook_of(narration)))
-        hook_end = speech * hook_words / max(len(words), 1)
-        bg = pick_topic_image(None if self.dry_run else self.s.pixabay_api_key, script.get("background_query", ""),
-                              self.s.data_dir / "backgrounds" / "pixabay_images", seed=topic.id)
-        self.db.update_fields(topic.id, background_credit=bg.credit)
-        return render_v3(script, audio, speech, hook_end, bg.path, out_dir)
+        return styles.of_script(script).render(self, topic, script, out_dir)
 
     def _spend(self, topic_id: int, part: str, usd: float) -> None:
         self.db.add_cost(topic_id, part, usd)
@@ -426,11 +354,11 @@ class Pipeline:
         for example in report.discard_examples[:8]:  # Begründungen im Job-Log/Detail
             print(f"  verworfen: {example}", flush=True)
         for example in report.style_skipped[:8]:
-            print(f"  passt nicht zu v3: {example}", flush=True)
+            print(f"  passt nicht zu {report.skipped_style}: {example}", flush=True)
         log.info(report.summary(self.ch.key))
         if not self.dry_run:
             notify(self.s, report.summary(self.ch.key)
-                   + (f"\n{len(report.style_skipped)} Themen passten nicht zu v3 (kein Ersatz-Video)."
+                   + (f"\n{len(report.style_skipped)} Themen passten nicht zu {report.skipped_style} (kein Ersatz-Video)."
                       if report.style_skipped else "")
                    + ("\nDie Videos kommen gleich zur Freigabe." if report.rendered else ""))
         return report

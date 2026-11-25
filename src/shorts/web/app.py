@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from .. import actions
+from .. import actions, styles
 from ..config import ChannelConfig, Settings, load_channels, load_settings
 from ..costs import format_cost
 from ..analytics import latest_stats, style_comparison
@@ -40,7 +40,11 @@ log = logging.getLogger(__name__)
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 PUBLIC_PATHS = {"/login", "/setup", "/healthz"}
 CHANNEL_COOKIE = "kanal"
-STYLE_CHOICES = {"auto": "Abwechselnd", "v2": "v2 · Hook-Tafel", "v3": "v3 · Merkliste"}
+
+
+def style_choices() -> dict[str, str]:
+    """Auswahl beim Erstellen/Neuerzeugen: automatisch + alle Stile aus dem Register, die neu erzeugt werden können."""
+    return {"auto": "Abwechselnd", **{k: styles.get(k).label for k in styles.creatable_keys()}}
 
 
 def local_time(iso: str | None) -> str:
@@ -54,7 +58,7 @@ def job_label(args_json: str) -> str:
     if kind == "pipeline":
         n = a[a.index("--limit") + 1] if "--limit" in a else "?"
         style = a[a.index("--style") + 1] if "--style" in a else "auto"
-        return f"Videos erstellen ({n})" + (f" · {style}" if style in ("v2", "v3") else "")
+        return f"Videos erstellen ({n})" + (f" · {style}" if style != "auto" else "")
     if kind == "upload":
         how = "sofort" if "--sofort" in a else ("Wunschtermin" if "--publish-at" in a else "nächste Termine")
         only = f" · #{a[a.index('--only') + 1]}" if "--only" in a else ""
@@ -79,10 +83,6 @@ def linkify_topics(text: str) -> str:
     return re.sub(r"#(\d{1,6})\b", r'<a href="/videos/\1">#\1</a>', text)
 
 
-_PLAN_WORDS = re.compile(r"\b(Gesetzentwurf|Referentenentwurf|Entwurf|Eckpunkte|geplant|plant|soll(en)? künftig)\b", re.I)
-_HEDGE_WORDS = re.compile(r"\b(soll|sollen|geplant|plant|Entwurf|voraussichtlich|könnte|kann)\b", re.I)
-
-
 def warning_badges(topic, today=None) -> list[str]:
     """Auffällige Hinweise oben auf der Freigabe-Karte (Faktencheck-Hilfe)."""
     from datetime import date
@@ -102,15 +102,7 @@ def warning_badges(topic, today=None) -> list[str]:
             badges.append(f"Quelle {age} Tage alt")
     else:
         badges.append("Datum unbekannt")
-    script = topic.script or {}
-    narration = script.get("narration", "")
-    if script.get("style") == "v3-merkliste":
-        from ..merkliste import status_warnings
-        if status_warnings(script.get("items", []), script.get("headline", "")):
-            badges.append("Status nicht eindeutig belegt")
-    elif topic.source_text and _PLAN_WORDS.search(topic.source_text) and not _HEDGE_WORDS.search(narration):
-        badges.append("Rechtsstatus prüfen: Quelle spricht von Plan/Entwurf")
-    return badges
+    return badges + styles.of_topic(topic).warning_badges(topic)
 
 
 def plural_de(n: int, one: str, many: str) -> str:
@@ -299,7 +291,8 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
                                     stock_warning(stock), block["text"] if block else None)
         return page(request, "heute.html", msg=msg, err=err, attention=attention, stock=stock,
                     waiting_n=len(ctx["waiting"]), views7=views_last_days(d, 7, channel=channel.key),
-                    cost_month=d.costs_since(month_start, channel.key), style_choices=STYLE_CHOICES, avg_video=avg_video, eur=s.eur_per_usd,
+                    cost_month=d.costs_since(month_start, channel.key), style_choices=style_choices(),
+                    active_styles=styles.active_keys(d, channel.key, s.style_mode), avg_video=avg_video, eur=s.eur_per_usd,
                     rows=timeline(d, channel.key, ctx["sched"]["publish_slots"], now), now=now,
                     in_work=d.by_status(Status.SKRIPT, channel.key))
 
@@ -314,7 +307,8 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
         return page(request, "freigabe.html", msg=msg, err=err, **ctx, uploads=upload_status(s, d, now),
                     api_public=any(t.youtube_id and t.yt_visibility == "öffentlich" for t in uploaded),
                     upload_mode=s.upload_mode, source_date_label=source_date_label, format_cost=format_cost,
-                    word_count=word_count, eur=s.eur_per_usd, style_choices=STYLE_CHOICES)
+                    word_count=word_count, eur=s.eur_per_usd, style_choices=style_choices(),
+                    style_of=styles.of_topic)
 
     # ------------------------------------------------------------------ Videos
     @app.get("/videos")
@@ -343,7 +337,7 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
                     studio_url=STUDIO_URL, source_date_label=source_date_label, word_count=word_count,
                     error=humanize_error(t.note) if t.status == Status.FEHLER else None,
                     has_board=bool(t.video_path and (Path(t.video_path).parent / "board.png").exists()),
-                    style_choices=STYLE_CHOICES,
+                    style_choices=style_choices(),
                     channel_name=channels[t.channel].name if t.channel in channels else t.channel)
 
     # ------------------------------------------------------------------ Statistik
@@ -445,7 +439,7 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
         channel = current(request)
         count = max(1, min(count, 10))
         args = ["pipeline", "--channel", channel.key, "--limit", str(count)]
-        picked = style if style in ("v2", "v3") else None
+        picked = style if style in styles.creatable_keys() else None
         if picked:
             args += ["--style", picked]
         label = f"Erstellung von {plural_de(count, 'Video', 'Videos')}" + (f" ({picked})" if picked else "")
@@ -515,7 +509,7 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
                 actions.unapprove(d, topic_id)
                 return back(msg=f"#{topic_id}: Freigabe zurückgenommen", to=to)
             if action == "regenerate":
-                pick = style if style in ("v2", "v3") else None
+                pick = style if style in styles.creatable_keys() else None
                 actions.regenerate(s, d, topic_id, style_pick=pick)
                 return back(msg=f"#{topic_id} wird beim nächsten Lauf neu erzeugt" + (f" (als {pick})" if pick else ""),
                             to=to)
@@ -530,7 +524,7 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
         raise HTTPException(404)
 
     # ------------------------------------------------------------------ Zeitplan
-    def settings_page(request: Request, sched: dict, msg: str = "", err: str = ""):
+    def settings_page(request: Request, sched: dict, msg: str = "", err: str = "", active: list[str] | None = None):
         d, now = db(), datetime.now(timezone.utc)
         channel = current(request)
         try:
@@ -551,6 +545,8 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
         rows += [("", "")] * 3  # leere Zeilen zum Hinzufügen
         return page(request, "einstellungen.html", msg=msg, err=err, sched=sched, days=DAYS, day_labels=DAY_LABELS,
                     next_runs=schedulers[channel.key].next_runs(), preview=preview, balance=balance, slot_rows=rows,
+                    all_styles=[styles.get(k) for k in styles.creatable_keys()],
+                    active_styles=active if active is not None else styles.active_keys(d, channel.key, s.style_mode),
                     reset_time=f"{quota_reset(now):%H:%M}")
 
     # ---------------------------------------------------------------- Ausreißer-Recherche
@@ -636,9 +632,16 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
             if day and time_:
                 slots.append(f"{day.capitalize()} {time_}")
         sched["publish_slots"] = sorted(set(slots), key=lambda x: (DAYS.index(x[:3].lower()), x[4:]))
-        problems = save_schedule(d, channel, sched)
+        if form.get("styles_sent"):  # Abschnitt „Stile“ war im Formular (Checkboxen fehlen, wenn abgewählt)
+            chosen = [k for k in styles.creatable_keys() if form.get(f"style_{k}") == "on"]
+        else:
+            chosen = styles.active_keys(d, channel.key, s.style_mode)
+        problems = [] if chosen else ["Mindestens einen Stil für „Abwechselnd“ auswählen."]
+        problems = problems or save_schedule(d, channel, sched)
+        if not problems:
+            styles.save_active(d, channel.key, chosen)
         if problems:
-            return settings_page(request, sched, err=" ".join(problems))
+            return settings_page(request, sched, err=" ".join(problems), active=chosen)
         schedulers[channel.key].apply()
         return back(msg="Zeitplan gespeichert", to="/einstellungen")
 

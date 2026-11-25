@@ -46,6 +46,7 @@ eigenen Quellen → neuer Eintrag in `config/channels.yaml`, eigene `credentials
 | `merkliste.py` | **Stil v3 „Merkliste“**: Skriptmodell (headline, 3–6 Punkte mit Icon/alt→neu/Status/Beleg, CTA „Schick das jemandem, der …“), Prompt, Prüfungen (Textlängen, Layout passt auf die Tafel, 18–28 Wörter, Status vs. Beleg, Kopfzeile „neu“ nur mit echten Änderungen), Tafel 1080×1920 (min. 42 px, Lucide-Icons ISC in `assets/icons/`), 8–12 s, statischer unscharfer Hintergrund (Pixabay-Foto zum Suchbegriff von Claude, sonst Navy-Verlauf) → exakter Loop |
 | `deadline.py` | Fristen/Stichtage aus `date_label` → Video erscheint ≥ 3 Tage vorher, sonst nicht eingeplant + „sofort“ vorgeschlagen; Vorrats-Prüfung (< 3 Tage geplant → Telegram, täglich mit check-public) |
 | `analytics.py` | YouTube Analytics API (`yt-analytics.readonly`, Token mit beiden Scopes via `auth_youtube.py`): täglich views/engagedViews/Ø-Dauer/Ø-%/Likes/Kommentare/Shares in `yt_stats`, Aufrufe nach 72 h in `topics.yt_views_72h`, Stil-Vergleich im Dashboard. „Angesehen vs. weggewischt“ liefert die API NICHT → Eingabefeld (`topics.yt_viewed_rate`) |
+| `styles/` | **Stil-Register.** Je Stil ein Modul mit Unterklasse von `Style` (`hook_tafel.py` = v2, `merkliste.py` = v3, `LegacyStyle` = v1 nur Anzeige): `write` (Claude + Prüfungen → `Draft` ok/discard/unfit), `render`, `review_text` (Telegram), `description` (YouTube), `warning_badges`, `card_template` (Freigabe-Karte in `templates/styles/`), Label/Farbe. Pipeline, Bot, Upload, Web und CLI lesen nur das Register. **Neuer Stil = neue Datei + Eintrag in `_build()`.** Aktive Stile je Kanal in den Einstellungen (`styles_<kanal>`), Standard = `STYLE_MODE` |
 | `actions.py` | Freigeben/Ablehnen/`regenerate` für Bot, CLI und Web (entfernt alte Telegram-Buttons) |
 | `publiccheck.py` | `check-public`: Sichtbarkeit von außen (oEmbed + playabilityStatus) |
 | `web/` | Webinterface (FastAPI, Port 8080, Dienst `web`): Seiten Heute · Freigabe · Videos · Statistik · Recherche · Jobs · Einstellungen (je eine Aufgabe), **Kanal pro Anfrage** (Cookie `kanal`, Umschalter oben links ab 2 Kanälen, `current(request)` statt festem Kanal, ein Scheduler je Kanal), `views.py` = testbare Aufbereitung (Reiter, Zeitleiste, Klartext-Fehler, SVG-Diagramm), Passwort beim ersten Start (scrypt), Login-Sperre; **Zeitplan** (APScheduler, `schedule_<kanal>` in `app_settings`) startet CLI-Jobs als Subprozess (`job_runs`, Logs in `data/logs/`). **Design: `docs/ui/DESIGN.md` verbindlich** |
@@ -149,8 +150,9 @@ melden einmal, manuell geht weiter). Rate-Limits/5xx: 3 Versuche mit Backoff. Ei
 
 **Webinterface:** läuft (`docker compose up -d web`), Passwort legt der Betreiber beim ersten Aufruf fest.
 
-**Stil v3 / Vergleich (seit 25.11.):** `STYLE_MODE=alternate` (Standard) gibt dem selteneren Stil den Vorzug →
-v2 und v3 gleich oft, an wechselnden Wochentagen; Stil in `topics.style`. Von Hand gewählt (Web, `--style`) →
+**Stil v3 / Vergleich (seit 25.11.):** „Abwechselnd“ gibt dem seltensten **aktiven** Stil den Vorzug (aktiv =
+Checkboxen unter Einstellungen → Stile, Standard bis zur ersten Änderung `STYLE_MODE`); Stil in `topics.style`.
+Passt ein Stil nicht (v3 ohne Liste), wird ein aktiver, immer möglicher Stil als Ersatz genommen. Von Hand gewählt (Web, `--style`) →
 `topics.style_pick`, hat Vorrang vor `STYLE_MODE`; `regenerate` ohne Stil setzt ihn zurück.
 Fest gewählt v3, aber keine Liste möglich → **kein Ersatz-Video als v2**: Lauf-Wahl lässt das Thema offen
 (Notiz „v3 nicht möglich:“, wird in weiteren v3-Läufen übersprungen), Thema-Wahl → `fehler`. Ergebnis „Kein Video: …“. v3 nicht möglich (< 3 listenfähige

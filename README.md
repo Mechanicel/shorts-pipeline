@@ -171,7 +171,9 @@ Der Bot läuft per `restart: unless-stopped` dauerhaft (`docker compose up -d bo
   `py auth_youtube.py --channel en …` erzeugen (beim Google-Login den neuen YouTube-Kanal wählen) und als
   `credentials/token_en.json` ablegen, dann `docker compose restart web bot`. Alle Kanäle teilen sich das
   Google-Cloud-Projekt und damit das Upload-Kontingent.
-- Stil: `STYLE_MODE` (`alternate`/`v2`/`v3`) gilt für Zeitplan-Läufe; im Web und per
+- Stile: Unter **Einstellungen → Stile** wählst du je Kanal, welche Stile „Abwechselnd“ und der Zeitplan verwenden
+  (bis zur ersten Änderung gilt `STYLE_MODE` aus `.env`). Jeder Stil ist ein Modul in `src/shorts/styles/`;
+  ein neuer Stil ist eine neue Datei plus ein Eintrag im Register. Im Web und per
   `pipeline --style v2|v3` bzw. `regenerate <id> --style v2|v3` lässt er sich je Lauf oder Thema festlegen.
   Von Hand gewählte Stile stehen in `topics.style_pick` (Hinweis auf der Detailseite).
   Passt ein Thema nicht zum gewählten Stil (v3 ohne listenfähige Fakten), entsteht kein Video in einem anderen
