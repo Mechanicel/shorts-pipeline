@@ -1,0 +1,45 @@
+{% extends "base.html" %}{% block title %}Quellen{% endblock %}
+{% block content %}
+<p style="margin-bottom:8px"><a href="/einstellungen">← Einstellungen</a></p>
+<div class="page-head"><div><h1>Quellen</h1>
+  <p class="sub">Woher die Themen kommen und welche Stile sie bekommen dürfen. Ohne Häkchen bei den Stilen gilt eine Quelle für alle. Bei Webseiten bestimmt das Link-Muster (regulärer Ausdruck), welche Links Artikel sind</p></div></div>
+
+<form method="post" action="/einstellungen/quellen">
+  <div class="stack-16">
+  {% for src in rows %}{% set i = loop.index0 %}{% set st = stats.get(src.name, {}) %}
+    {% if not src.name %}<details class="card add-source"{% if src.url %} open{% endif %}><summary style="font-weight:500">Quelle hinzufügen</summary>{% endif %}
+    <section class="{{ 'card ' if src.name }}source{{ ' off' if src.name and not src.enabled }}">
+      <div class="row-12" style="justify-content:space-between">
+        <label class="row" style="font-weight:500"><input type="checkbox" name="enabled_{{ i }}" {% if src.enabled %}checked{% endif %}> Aktiv</label>
+        {% if src.name %}<span class="muted num">{{ plural(st.get("topics", 0), "Thema", "Themen") }} · {{ plural(st.get("videos", 0), "Video", "Videos") }} in 30 Tagen</span>{% endif %}
+      </div>
+      <div class="fields source-grid">
+        <label>Name <input name="name_{{ i }}" value="{{ src.name }}" maxlength="80"></label>
+        <label class="url">Adresse <input name="url_{{ i }}" value="{{ src.url }}" inputmode="url" placeholder="https://…"></label>
+        <label>Typ <select name="type_{{ i }}">{% for key, label in types.items() %}<option value="{{ key }}" {% if key == src.type %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+        <label>Einträge <input name="max_{{ i }}" type="number" min="1" max="50" value="{{ src.max_items }}"></label>
+        {% if src.type == "html" or not src.name %}<label class="pattern">Link-Muster{% if not src.name %}, nur bei Webseiten{% endif %} <input name="pattern_{{ i }}" value="{{ src.link_pattern or '' }}" spellcheck="false" style="font-family:var(--mono);font-size:13px"{% if not src.name %} placeholder="z. B. ^/wissen/[a-z0-9-]+$"{% endif %}></label>
+        {% else %}<input type="hidden" name="pattern_{{ i }}" value="">{% endif %}
+      </div>
+      <div class="row-12" style="margin-top:12px">
+        <span class="muted">Stile</span>
+        {% for s in all_styles %}<label class="row"><input type="checkbox" name="style_{{ s.key }}_{{ i }}" {% if s.key in src.styles %}checked{% endif %}> {{ s.label }}</label>{% endfor %}
+        {% if src.name %}<label class="row" style="margin-left:auto"><input type="checkbox" name="delete_{{ i }}"> Entfernen</label>{% endif %}
+      </div>
+    </section>
+    {% if not src.name %}</details>{% endif %}
+  {% endfor %}
+  </div>
+  <input type="hidden" name="count" value="{{ rows|length }}">
+  <div style="margin-top:16px" class="row-12"><button>Speichern</button>
+    <span class="muted">{{ "Bearbeitet im Webinterface" if customized else "Noch der Startbestand aus config/channels.yaml" }}. Neue Quellen wirken ab dem nächsten Lauf</span></div>
+</form>
+<style>
+  .source-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,5fr) minmax(0,2fr) 96px; gap:12px 16px; margin-top:12px; }
+  .source-grid .pattern { grid-column:1 / -1; }
+  .add-source .source { margin-top:16px; }
+  .source.off { opacity:.7; }
+  @media (max-width:900px) { .source-grid { grid-template-columns:1fr 1fr; } .source-grid .url { grid-column:1 / -1; order:-1; } }
+  @media (max-width:720px) { .source-grid { grid-template-columns:1fr; } }
+</style>
+{% endblock %}

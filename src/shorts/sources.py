@@ -117,8 +117,10 @@ def fetch_source(src: SourceConfig) -> list[FeedItem]:
 
 def collect_topics(db: Database, channel: ChannelConfig) -> tuple[int, list[str]]:
     """Ruft alle Quellen ab. Gibt (Anzahl neuer Themen, Fehlerliste) zurück."""
+    from .source_store import load_sources
+
     new, errors = 0, []
-    for src in channel.sources:
+    for src in load_sources(db, channel):  # im Web bearbeitete Quellen, sonst channels.yaml
         if not src.enabled:
             continue
         try:

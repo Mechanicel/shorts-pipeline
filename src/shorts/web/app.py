@@ -23,6 +23,7 @@ from ..deadline import choose_slot, deadline_of
 from ..render import probe_duration
 from ..db import Database, Status
 from ..script import word_count
+from ..source_store import load_sources
 from ..review_bot import source_date_label
 from ..upload import (BERLIN, STUDIO_URL, parse_publish_at, quota_reset,
                       upcoming_free_slots, upload_status)
@@ -545,7 +546,7 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
         rows += [("", "")] * 3  # leere Zeilen zum Hinzufügen
         return page(request, "einstellungen.html", msg=msg, err=err, sched=sched, days=DAYS, day_labels=DAY_LABELS,
                     next_runs=schedulers[channel.key].next_runs(), preview=preview, balance=balance, slot_rows=rows,
-                    all_styles=[styles.get(k) for k in styles.creatable_keys()],
+                    all_styles=[styles.get(k) for k in styles.creatable_keys()], sources=load_sources(d, channel),
                     active_styles=active if active is not None else styles.active_keys(d, channel.key, s.style_mode),
                     reset_time=f"{quota_reset(now):%H:%M}")
 
@@ -644,6 +645,43 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
             return settings_page(request, sched, err=" ".join(problems), active=chosen)
         schedulers[channel.key].apply()
         return back(msg="Zeitplan gespeichert", to="/einstellungen")
+
+    # ---------------------------------------------------------------- Quellen (je Kanal, mit Stil-Auswahl)
+    def sources_page(request: Request, rows: list[dict], msg: str = "", err: str = ""):
+        from ..source_store import TYPES, source_stats
+        d, channel = db(), current(request)
+        blank = {"name": "", "type": "rss", "url": "", "link_pattern": "", "max_items": 20, "enabled": True,
+                 "styles": []}
+        return page(request, "quellen.html", msg=msg, err=err, rows=rows + [dict(blank)],
+                    types=TYPES, all_styles=[styles.get(k) for k in styles.creatable_keys()],
+                    stats=source_stats(d, channel.key), customized=bool(d.get_setting(f"sources_{channel.key}")))
+
+    @app.get("/einstellungen/quellen")
+    def quellen(request: Request, msg: str = "", err: str = ""):
+        from ..source_store import as_dicts, load_sources
+        return sources_page(request, as_dicts(load_sources(db(), current(request))), msg, err)
+
+    @app.post("/einstellungen/quellen")
+    async def quellen_save(request: Request):
+        from ..source_store import save_sources
+        form = await request.form()
+        rows = []
+        for i in range(min(int(form.get("count") or 0), 200)):
+            name, url = str(form.get(f"name_{i}", "")).strip(), str(form.get(f"url_{i}", "")).strip()
+            if (not name and not url) or form.get(f"delete_{i}"):
+                continue  # leere Zeile oder „Entfernen“
+            try:
+                max_items = int(form.get(f"max_{i}") or 20)
+            except ValueError:
+                max_items = 0
+            rows.append({"name": name, "url": url, "type": str(form.get(f"type_{i}", "rss")),
+                         "link_pattern": str(form.get(f"pattern_{i}", "")).strip() or None,
+                         "max_items": max_items, "enabled": form.get(f"enabled_{i}") == "on",
+                         "styles": [k for k in styles.creatable_keys() if form.get(f"style_{k}_{i}") == "on"]})
+        problems = save_sources(db(), current(request).key, rows, styles.creatable_keys())
+        if problems:
+            return sources_page(request, rows, err=" ".join(problems))
+        return back(msg="Quellen gespeichert", to="/einstellungen/quellen")
 
     @app.post("/settings/password")
     def change_password(request: Request, old: str = Form(...), new: str = Form(...), new2: str = Form(...)):

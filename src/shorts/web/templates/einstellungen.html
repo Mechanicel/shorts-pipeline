@@ -36,6 +36,14 @@
     </section>
 
     <section class="card" style="grid-column:1 / -1">
+      <div class="row-12" style="justify-content:space-between">
+        <div><h2 style="margin-bottom:4px">Quellen</h2>
+          <p class="muted" style="margin:0">{{ sources|selectattr("enabled")|list|length }} aktiv, {{ sources|rejectattr("enabled")|list|length }} aus{% set limited = sources|selectattr("styles")|list %}{% if limited %} · {{ limited|length }} auf bestimmte Stile beschränkt{% endif %}</p></div>
+        <a class="btn secondary" href="/einstellungen/quellen">Quellen bearbeiten</a>
+      </div>
+    </section>
+
+    <section class="card" style="grid-column:1 / -1">
       <h2>Veröffentlichungstermine</h2>
       <p class="muted">Jedes freigegebene Video bekommt den nächsten freien Termin mit mindestens 2 Stunden Vorlauf, Videos mit Frist mindestens 3 Tage vorher. Zum Entfernen die Uhrzeit leeren</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 16px">

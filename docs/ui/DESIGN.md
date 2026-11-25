@@ -25,7 +25,7 @@ sich daran; die CSS-Variablen stehen in `base.html`, die Bausteine in `_macros.h
 | Statistik | `/statistik` | Diagramm angesehen vs. weggewischt, Stil-Vergleich, ein Sammelformular für Studio-Werte |
 | Recherche | `/recherche`, `/recherche/<id>` | Lauf, Sichtungsstand, Treffer; Aussortierte eingeklappt; Sichtung auf der Detailseite |
 | Jobs | `/jobs`, `/jobs/<id>` | Protokoll mit Filter (Alle/Fehler/Warnungen) und Seiten |
-| Einstellungen | `/einstellungen` | Zeitplan, Stile (aktiv für „Abwechselnd“), Termine, Passwort |
+| Einstellungen | `/einstellungen`, `/einstellungen/quellen` | Zeitplan, Stile (aktiv für „Abwechselnd“), Quellen (Unterseite: je Quelle eine Karte, Link-Muster nur bei Webseiten, neue Quelle aufklappbar), Termine, Passwort |
 
 Alte Adressen (`/settings`, `/research`, `/research/<id>/review`, `/#t<id>`) funktionieren weiter.
 Navigation: Freigabe zeigt die Zahl wartender Videos, Jobs „läuft“ oder die Zahl der Fehler seit dem letzten

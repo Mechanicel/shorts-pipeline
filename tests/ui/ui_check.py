@@ -15,7 +15,7 @@ OUT = "/work/docs/ui"
 PAGES = [("heute", "/"), ("freigabe", "/freigabe"), ("videos", "/videos"), ("videos-oeffentlich", "/videos?tab=oeffentlich"),
          ("videos-geloescht", "/videos?tab=geloescht"), ("video-detail", None), ("statistik", "/statistik"),
          ("recherche", "/recherche"), ("recherche-detail", None), ("jobs", "/jobs"), ("job-detail", None),
-         ("einstellungen", "/einstellungen")]
+         ("einstellungen", "/einstellungen"), ("quellen", "/einstellungen/quellen")]
 
 problems, report = [], []
 with sync_playwright() as p:

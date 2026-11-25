@@ -166,7 +166,10 @@ Der Bot läuft per `restart: unless-stopped` dauerhaft (`docker compose up -d bo
 
 - `.env` – Keys, Modell (`ANTHROPIC_MODEL`), Stimme/Tempo (`OPENAI_TTS_VOICE`, `TTS_SPEED`), `UPLOAD_MODE`,
   Pixabay, Telegram, Quota-Limits, Kostensätze. Vorlage: `.env.example`.
-- `config/channels.yaml` – pro Kanal: Quellen, Sprache, Sprechanweisung, Hashtags, Termine, Limits,
+- **Quellen** bearbeitest du im Web unter **Einstellungen → Quellen**: an/aus, Adresse, Typ (RSS oder Webseite mit
+  Link-Muster), Einträge pro Abruf und für welche Stile die Themen der Quelle gedacht sind (ohne Häkchen: alle).
+  `config/channels.yaml` ist nur der Startbestand, bis du dort zum ersten Mal speicherst.
+- `config/channels.yaml` – pro Kanal: Quellen (Startbestand), Sprache, Sprechanweisung, Hashtags, Termine, Limits,
   Pixabay-Suchbegriffe. Neuer Kanal: Eintrag anlegen (Schlüssel z. B. `en`), Token mit
   `py auth_youtube.py --channel en …` erzeugen (beim Google-Login den neuen YouTube-Kanal wählen) und als
   `credentials/token_en.json` ablegen, dann `docker compose restart web bot`. Alle Kanäle teilen sich das

@@ -13,6 +13,7 @@ from .config import ChannelConfig, Settings
 from .db import Database, Status, Topic
 from .notify import notify
 from . import styles
+from .source_store import allowed_styles
 from .render import probe_duration
 from .script import ClaudeScriptWriter, SampleScriptWriter, ScriptWriter
 from .result import ERROR, OK, WARN, plural, report as report_result
@@ -201,7 +202,8 @@ class Pipeline:
         ready = [t for t in ready if t.status == Status.NEU and (t.prev_status or (t.triage or "").startswith("ok"))]
         if self.style_pick:  # schon festgestellt, dass das Thema nicht zum Stil passt → nicht erneut bezahlen
             unfit = styles.get(self.style_pick).unfit_note("")
-            ready = [t for t in ready if not (t.note or "").startswith(unfit)]
+            ready = [t for t in ready if not (t.note or "").startswith(unfit)
+                     and self._allowed(t, [self.style_pick])]  # nur Themen aus Quellen, die den Stil erlauben
         ready.sort(key=lambda t: (t.prev_status is None, -_score(t)))
         for topic in ready:
             if budget_calls <= 0 or report.scripted >= target:
@@ -240,7 +242,10 @@ class Pipeline:
             topic = self.db.get(topic.id)
         style = self.choose_style(topic)
         if not style.supported(self.writer):
-            style = self._fallback_style(style)
+            style = self._fallback_style(style, topic)
+            if style is None:
+                self._discard(topic, report, "Kein erlaubter Stil", "Quelle erlaubt nur Stile, die hier nicht gehen")
+                return False
         fallback_note = None
         draft = self._write(style, topic, args, text, report)
         if draft.kind == "unfit":
@@ -248,7 +253,12 @@ class Pipeline:
                 self._style_unfit(topic, text, style, draft.reason, report)
                 return True
             fallback_note = style.unfit_note(draft.reason)
-            style = self._fallback_style(style)
+            failed, style = style, self._fallback_style(style, topic)
+            if style is None:  # Quelle erlaubt nur diesen Stil → kein Video
+                self.db.update_fields(topic.id, source_text=text)
+                self._discard(topic, report, f"Passt nicht zu {failed.key} (einziger Stil der Quelle)",
+                              fallback_note)
+                return True
             log.info("#%s %s – läuft als %s", topic.id, fallback_note, style.key)
             draft = self._write(style, topic, args, text, report)
         if draft.kind in ("discard", "unfit"):
@@ -274,13 +284,21 @@ class Pipeline:
         finally:  # auch fehlgeschlagene/verworfene Versuche kosten Geld
             self._book_writer_cost(topic, report)
 
-    def _fallback_style(self, failed: styles.Style) -> styles.Style:
+    def _allowed(self, topic: Topic, candidates: list[str]) -> list[str]:
+        return allowed_styles(self.db, self.ch, topic.source_name, candidates)
+
+    def _fallback_style(self, failed: styles.Style, topic: Topic | None = None) -> styles.Style | None:
         """Ersatz, wenn ein Stil nicht passt: zuerst aktive, dann alle Stile, die immer möglich sind."""
         active = styles.active_keys(self.db, self.ch.key, self.s.style_mode)
-        for key in active + styles.creatable_keys():
+        candidates = active + styles.creatable_keys()
+        if topic is not None:
+            candidates = self._allowed(topic, candidates)
+        for key in candidates:
             st = styles.get(key)
             if st is not failed and st.always_possible and st.supported(self.writer):
                 return st
+        if topic is not None:
+            return None  # Quelle erlaubt keinen anderen Stil
         raise RuntimeError(f"Kein Ersatzstil für {failed.key} verfügbar")
 
     def _style_unfit(self, topic: Topic, text: str, style: styles.Style, reason: str, report: RunReport) -> None:
@@ -310,6 +328,8 @@ class Pipeline:
         if pick:
             return styles.get(pick)
         active = styles.active_keys(self.db, self.ch.key, self.s.style_mode)
+        if topic:  # Quelle kann Stile einschränken; erlaubt sie keinen aktiven, gilt ihre eigene Auswahl
+            active = self._allowed(topic, active) or self._allowed(topic, styles.creatable_keys())
         counts = self.db.style_counts(self.ch.key)
         return styles.get(min(reversed(active), key=lambda k: counts.get(styles.get(k).db_value, 0)))
 

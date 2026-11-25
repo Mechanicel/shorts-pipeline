@@ -21,6 +21,7 @@ class SourceConfig:
     link_pattern: str | None = None
     max_items: int = 20
     enabled: bool = True     # false = Quelle bleibt konfiguriert, wird aber nicht abgerufen
+    styles: tuple[str, ...] = ()  # Stile (v2, v3, …), die Themen dieser Quelle bekommen dürfen; leer = alle
 
 
 @dataclass(frozen=True)
@@ -118,7 +119,7 @@ def load_channels(path: Path | None = None) -> dict[str, ChannelConfig]:
             max_new_topics_per_run=int(c.get("max_new_topics_per_run", 10)),
             max_videos_per_run=int(c.get("max_videos_per_run", 7)),
             publish_slots=list(c.get("publish_slots", [])),
-            sources=[SourceConfig(**s) for s in c.get("sources", [])],
+            sources=[SourceConfig(**{**s, "styles": tuple(s.get("styles") or ())}) for s in c.get("sources", [])],
             background_queries=list(c.get("background_queries", [])),
             title_blocklist=list(c.get("title_blocklist", [])),
         )
