@@ -94,3 +94,16 @@ channels:
         url: https://www.verbraucherzentrale.de/
         link_pattern: '^/wissen/[a-z0-9/_-]+-\d+$'
         max_items: 15
+      # Ergänzt am 27.11.2026: Verbraucher-Nachrichten mit Urteilen, Preisen, Tests und Tipps –
+      # oft mehrere Punkte pro Artikel (v3-Merkliste). Text-Extraktion vorher geprüft.
+      - name: tagesschau – Verbraucher
+        type: rss
+        url: https://www.tagesschau.de/wirtschaft/verbraucher/index~rss2.xml
+      - name: Stiftung Warentest
+        type: rss
+        url: https://www.test.de/rss/alles/
+        max_items: 25                    # Feed hat ~200 Einträge, viele Dauer-Vergleiche
+      - name: n-tv – Ratgeber
+        type: rss
+        url: https://www.n-tv.de/ratgeber/rss
+        max_items: 25

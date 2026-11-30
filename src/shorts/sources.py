@@ -36,7 +36,7 @@ def normalize_url(url: str) -> str:
     parts = urlsplit(url.strip())
     query = "&".join(
         p for p in parts.query.split("&")
-        if p and not p.lower().startswith(("utm_", "nn=", "view="))
+        if p and not p.lower().startswith(("utm_", "nn=", "view=", "wt_mc="))
     )
     return urlunsplit((parts.scheme, parts.netloc.lower(), parts.path, query, ""))
 

@@ -45,6 +45,7 @@ def test_upload_zaehlung(db: Database) -> None:
 # ---------------------------------------------------------------- sources
 def test_normalize_url_entfernt_tracking() -> None:
     assert normalize_url("https://WWW.Bund.de/a?utm_source=x&id=3#top") == "https://www.bund.de/a?id=3"
+    assert normalize_url("https://www.test.de/A-6358378-0/?wt_mc=owned.site.rssfeeds.dl") == "https://www.test.de/A-6358378-0/"
     assert normalize_url("https://x.de/f.xml?nn=693926") == "https://x.de/f.xml"
 
 
