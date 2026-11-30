@@ -176,7 +176,7 @@ def cmd_auth_check(args, settings) -> int:
 
 def cmd_check_public(args, settings) -> int:
     """Täglich: YouTube-Abgleich (API, sonst von außen) + Vorrats-Prüfung + Analytics."""
-    from .deadline import planned_stock, stock_warning, utc_now
+    from .deadline import planned_stock, stock_summary, stock_warning, utc_now
     from .publiccheck import run_check
 
     db = _db(settings, False)
@@ -188,7 +188,7 @@ def cmd_check_public(args, settings) -> int:
         log.warning(warning)
         notify(settings, f"[{args.channel}] {warning}")
     else:
-        log.info("Vorrat: %d Videos an %d Tagen geplant", stock.videos, stock.days)
+        log.info(stock_summary(stock))
     _fetch_analytics(settings, db, args.channel)  # täglich mit der Sichtbarkeitsprüfung; Fehler stoppen nichts
     return rc
 

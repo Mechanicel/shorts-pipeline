@@ -37,10 +37,14 @@ def test_termin_vor_der_frist() -> None:
 def test_vorrat() -> None:
     times = ["2026-11-24T16:00:00Z", "2026-11-25T16:00:00Z", "2026-11-26T16:00:00Z"]
     stock = planned_stock(times, NOW)
-    assert (stock.videos, stock.days) == (2, 2)
-    assert "nur 2 Videos geplant" in stock_warning(stock) and "26.11. 17:00" in stock_warning(stock)
+    assert (stock.videos, stock.days, stock.covered) == (2, 2, 2)
+    assert "2 Videos geplant, 2 Tage am Stück abgedeckt, Lücke ab Fr 27.11." in stock_warning(stock)
     assert stock_warning(planned_stock(times + ["2026-11-27T16:00:00Z"], NOW)) is None
     assert "leer" in stock_warning(planned_stock([], NOW))
+    # Lücke mitten drin: 25. + 27. geplant → nur 1 Tag am Stück, Lücke ab 26.
+    holey = planned_stock(["2026-11-25T16:00:00Z", "2026-11-27T16:00:00Z", "2026-11-28T10:00:00Z"], NOW)
+    assert (holey.days, holey.covered, holey.gap_label) == (3, 1, "Do 26.11.")
+    assert "Lücke ab Do 26.11." in stock_warning(holey)
 
 
 def test_upload_plant_frist_videos_nicht_zu_spaet(capsys) -> None:

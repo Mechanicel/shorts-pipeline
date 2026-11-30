@@ -19,8 +19,8 @@
     <div class="figure">{{ waiting_n }}</div>
     <div class="meta">{% if in_work %}{{ in_work|length }} in Arbeit{% else %}zur Freigabe{% endif %}</div></a>
   <a class="tile" href="/videos"><div class="label">Vorrat</div>
-    <div class="figure {{ 'bad' if stock.days < 3 }}">{{ stock.videos }} {{ "Video" if stock.videos == 1 else "Videos" }}</div>
-    <div class="meta">{% if stock.last %}bis {{ stock.last.isoformat() | dt }}{% else %}nichts geplant{% endif %}</div></a>
+    <div class="figure {{ 'bad' if stock.covered < 3 }}">{{ stock.videos }} {{ "Video" if stock.videos == 1 else "Videos" }}</div>
+    <div class="meta">{% if stock.last %}{{ stock.covered }} {{ "Tag" if stock.covered == 1 else "Tage" }} am Stück · Lücke ab {{ stock.gap_label }}{% else %}nichts geplant{% endif %}</div></a>
   <a class="tile" href="/statistik"><div class="label">Aufrufe 7 Tage</div>
     <div class="figure">{% if views7 is not none %}{{ "{:,}".format(views7).replace(",", ".") }}{% else %}–{% endif %}</div>
     <div class="meta">{% if views7 is not none %}laut YouTube Analytics{% else %}noch keine Daten{% endif %}</div></a>

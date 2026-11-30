@@ -104,29 +104,56 @@ def choose_slot(free_slots: list[str], deadline: Deadline | None, now: datetime)
 
 
 # ------------------------------------------------------------------ Vorrat
+WOCHENTAGE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+
+
 @dataclass(frozen=True)
 class Stock:
     videos: int
-    days: int
+    days: int                    # Tage mit mindestens einem geplanten Video
     last: datetime | None
+    covered: int = 0             # Tage am Stück (ab heute bzw. morgen), an denen ein Video erscheint
+    first_gap: date | None = None  # erster Tag danach ohne Video
+
+    @property
+    def gap_label(self) -> str:
+        return f"{WOCHENTAGE[self.first_gap.weekday()]} {self.first_gap:%d.%m.}" if self.first_gap else ""
 
 
 def planned_stock(publish_ats: list[str], now: datetime) -> Stock:
-    """Zukünftige Termine → Anzahl Videos, Anzahl abgedeckter Tage, letzter Termin."""
+    """Zukünftige Termine → Anzahl Videos, abgedeckte Tage, Tage am Stück ab morgen und die erste Lücke.
+    Gezählt wird ab heute, wenn heute noch etwas erscheint, sonst ab morgen (heute ist dann meist schon etwas
+    erschienen – öffentliche Videos zählen hier nicht mehr)."""
     future = sorted(datetime.fromisoformat(p.replace("Z", "+00:00")) for p in publish_ats if p)
     future = [p for p in future if p > now]
     days = {p.astimezone(BERLIN).date() for p in future}
-    return Stock(len(future), len(days), future[-1] if future else None)
+    today = now.astimezone(BERLIN).date()
+    day = today if today in days else today + timedelta(days=1)
+    covered = 0
+    while day in days:
+        covered += 1
+        day += timedelta(days=1)
+    return Stock(len(future), len(days), future[-1] if future else None, covered, day)
 
 
 def stock_warning(stock: Stock, min_days: int = 3) -> str | None:
-    if stock.days >= min_days:
+    if stock.covered >= min_days:
         return None
     if not stock.last:
         return "📦 Vorrat leer: Es ist kein Video mehr geplant. Neue Videos erstellen und freigeben."
-    last = stock.last.astimezone(BERLIN)
-    return (f"📦 Vorrat knapp: nur {stock.videos} {'Video' if stock.videos == 1 else 'Videos'} geplant "
-            f"(letzter Termin {last:%d.%m. %H:%M}). Neue Videos erstellen und freigeben.")
+    n = f"{stock.videos} {'Video' if stock.videos == 1 else 'Videos'}"
+    if stock.covered == 0:
+        return f"📦 Vorrat knapp: {n} geplant, aber schon {stock.gap_label} erscheint nichts – neue Videos einplanen."
+    return (f"📦 Vorrat knapp: {n} geplant, {stock.covered} {'Tag' if stock.covered == 1 else 'Tage'} am Stück "
+            f"abgedeckt, Lücke ab {stock.gap_label} – neue Videos erstellen und freigeben.")
+
+
+def stock_summary(stock: Stock) -> str:
+    """Für Log/Telegram: ehrlich, wie lange der Vorrat reicht."""
+    if not stock.last:
+        return "Vorrat: nichts geplant"
+    return (f"Vorrat: {stock.videos} Videos an {stock.days} Tagen geplant, {stock.covered} Tage am Stück abgedeckt, "
+            f"Lücke ab {stock.gap_label}")
 
 
 def utc_now() -> datetime:
