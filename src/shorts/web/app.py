@@ -46,7 +46,7 @@ CHANNEL_COOKIE = "kanal"
 
 def style_choices() -> dict[str, str]:
     """Auswahl beim Erstellen/Neuerzeugen: automatisch + alle Stile aus dem Register, die neu erzeugt werden können."""
-    return {"auto": "Abwechselnd", **{k: styles.get(k).label for k in styles.creatable_keys()}}
+    return {"auto": "Abwechselnd", **{k: styles.get(k).label for k in styles.auto_keys()}}
 
 
 def local_time(iso: str | None) -> str:
@@ -442,7 +442,7 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
         channel = current(request)
         count = max(1, min(count, 10))
         args = ["pipeline", "--channel", channel.key, "--limit", str(count)]
-        picked = style if style in styles.creatable_keys() else None
+        picked = style if style in styles.auto_keys() else None  # Countdown nur über `countdown add`
         if picked:
             args += ["--style", picked]
         label = f"Erstellung von {plural_de(count, 'Video', 'Videos')}" + (f" ({picked})" if picked else "")
@@ -548,7 +548,7 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
         rows += [("", "")] * 3  # leere Zeilen zum Hinzufügen
         return page(request, "einstellungen.html", msg=msg, err=err, sched=sched, days=DAYS, day_labels=DAY_LABELS,
                     next_runs=schedulers[channel.key].next_runs(), preview=preview, balance=balance, slot_rows=rows,
-                    all_styles=[styles.get(k) for k in styles.creatable_keys()], sources=load_sources(d, channel),
+                    all_styles=[styles.get(k) for k in styles.auto_keys()], sources=load_sources(d, channel),
                     active_styles=active if active is not None else styles.active_keys(d, channel.key, s.style_mode),
                     reset_time=f"{quota_reset(now):%H:%M}")
 
@@ -636,7 +636,7 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
                 slots.append(f"{day.capitalize()} {time_}")
         sched["publish_slots"] = sorted(set(slots), key=lambda x: (DAYS.index(x[:3].lower()), x[4:]))
         if form.get("styles_sent"):  # Abschnitt „Stile“ war im Formular (Checkboxen fehlen, wenn abgewählt)
-            chosen = [k for k in styles.creatable_keys() if form.get(f"style_{k}") == "on"]
+            chosen = [k for k in styles.auto_keys() if form.get(f"style_{k}") == "on"]
         else:
             chosen = styles.active_keys(d, channel.key, s.style_mode)
         problems = [] if chosen else ["Mindestens einen Stil für „Abwechselnd“ auswählen."]

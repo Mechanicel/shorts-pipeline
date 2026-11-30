@@ -223,6 +223,17 @@ PANEL_X0, PANEL_X1 = 40, 1040
 CONTENT_X0, CONTENT_X1 = 70, 950          # rechts Platz für YouTubes Buttons
 TOP, BOTTOM = 190, 1580                   # oben Status-/Suchleiste, unten Titel/Kanalzeile von YouTube
 ICON_COL = 96
+# Countdown-Serie (v4.1): YouTube-Safe-Zone oben 8 %, rechts 140 px, unten 25 % frei + Serienkopf „Noch N Tage“
+SAFE_BOTTOM = int(H * 0.75)               # 1440
+SAFE_X1 = W - 140                         # 940
+COUNTDOWN_H = 230                         # Höhe des Serienkopfs (inkl. Abstand)
+
+
+def geometry(script: dict) -> tuple[int, int, int]:
+    """(unterer Rand, rechter Textrand, Kopfhöhe) – Countdown-Folgen nutzen die strengere Safe Zone."""
+    if script.get("countdown") is not None:
+        return SAFE_BOTTOM, SAFE_X1, COUNTDOWN_H
+    return BOTTOM, CONTENT_X1, 0
 
 
 def _font(path: Path, size: int) -> ImageFont.FreeTypeFont:
@@ -265,8 +276,11 @@ def layout(script: dict) -> tuple[list[Block], list[str]]:
     """Berechnet die Tafel. Liefert Blöcke und Probleme (Text passt nicht, Tafel zu hoch)."""
     problems: list[str] = []
     blocks: list[Block] = []
-    y = TOP + 50
-    inner = CONTENT_X1 - CONTENT_X0
+    bottom, x1, header = geometry(script)
+    if header:
+        blocks.append(Block("countdown", TOP + 34, header - 40, {"n": int(script["countdown"])}))
+    y = TOP + 50 + header
+    inner = x1 - CONTENT_X0
 
     head = _fit_size(script.get("headline", "").upper(), FONT_BLACK, 68, inner, 1) or \
         _fit_size(script.get("headline", "").upper(), FONT_BLACK, 60, inner, 2)
@@ -281,7 +295,7 @@ def layout(script: dict) -> tuple[list[Block], list[str]]:
         blocks.append(Block("pill", y, 78, {"text": date}))
         y += 78 + 30
 
-    text_w = CONTENT_X1 - CONTENT_X0 - ICON_COL
+    text_w = x1 - CONTENT_X0 - ICON_COL
     for i, it in enumerate(script.get("items", []), 1):
         label = _fit_size(it.get("label", ""), FONT_XBOLD, 46, text_w, 1)
         if label is None:
@@ -313,8 +327,8 @@ def layout(script: dict) -> tuple[list[Block], list[str]]:
     y += h + 14
     blocks.append(Block("source", y, 52, {"text": script.get("source_label", "")}))
     y += 52 + 40
-    if y > BOTTOM:
-        problems.append(f"Tafel um {y - BOTTOM} px zu hoch ({y - TOP} von {BOTTOM - TOP} px). Platzbedarf: Punkt ohne "
+    if y > bottom:
+        problems.append(f"Tafel um {y - bottom} px zu hoch ({y - TOP} von {bottom - TOP} px). Platzbedarf: Punkt ohne "
                         "Notiz ca. 150 px, jede Notizzeile 52 px, Status in eigener Zeile 68 px (passiert bei langen "
                         "Werten), CTA-Zeile 54 px – Notizen streichen, Werte kürzen oder einen Punkt weglassen.")
     return blocks, problems
@@ -358,9 +372,25 @@ def background_still(video: Path | None, out_dir: Path) -> Image.Image:
     return Image.blend(img, dark, 0.55)
 
 
+def _draw_countdown(d: ImageDraw.ImageDraw, b: Block) -> None:
+    """Serienkopf „NOCH 31 TAGE BIS 2027“: gelber Block, Zahl riesig – fester Look, im Feed sofort erkennbar.
+    Lesereihenfolge: NOCH (klein, über der Zahl) · 31 · TAGE / BIS 2027 (rechts daneben)."""
+    x0, x1, y0, y1 = PANEL_X0 + 24, SAFE_X1, b.y, b.y + b.h
+    d.rounded_rectangle([x0, y0, x1, y1], radius=28, fill=YELLOW + (255,))
+    n, one = str(b.data["n"]), b.data["n"] == 1
+    nx = x0 + 30
+    f_noch, f_num = _font(FONT_XBOLD, 40), _font(FONT_BLACK, 150)
+    d.text((nx + 4, y0 + 22), "NOCH", font=f_noch, fill=NAVY, anchor="lt")
+    d.text((nx, y1 - 14), n, font=f_num, fill=NAVY, anchor="ls")
+    tx = nx + max(f_num.getlength(n), f_noch.getlength("NOCH") + 4) + 30  # „1“ ist schmaler als „NOCH“
+    d.text((tx, y0 + b.h / 2 - 8), "TAG" if one else "TAGE", font=_font(FONT_BLACK, 84), fill=NAVY, anchor="ls")
+    d.text((tx, y0 + b.h / 2 + 8), "BIS 2027", font=_font(FONT_BLACK, 62), fill=NAVY, anchor="lt")
+
+
 def render_board(script: dict, background: Image.Image, out: Path, highlight: int | None = None) -> Path:
     """Komplette Tafel (1080×1920) als Bild. highlight = Index der hervorgehobenen Zeile (Animation)."""
     blocks, _ = layout(script)
+    _, x1, _ = geometry(script)
     img = background.copy().convert("RGBA")
     over = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(over)
@@ -369,7 +399,9 @@ def render_board(script: dict, background: Image.Image, out: Path, highlight: in
     d.rounded_rectangle([PANEL_X0, TOP, PANEL_X1, TOP + 14], radius=7, fill=YELLOW + (255,))
     icon_font = _font(ICON_FONT, 60)
     for b in blocks:
-        if b.kind == "headline":
+        if b.kind == "countdown":
+            _draw_countdown(d, b)
+        elif b.kind == "headline":
             f = _font(FONT_BLACK, b.data["size"])
             for n, line in enumerate(b.data["lines"]):
                 d.text((CONTENT_X0, b.y + n * int(b.data["size"] * 1.15)), line, font=f, fill=WHITE)
@@ -381,11 +413,11 @@ def render_board(script: dict, background: Image.Image, out: Path, highlight: in
         elif b.kind == "item":
             it = b.data["item"]
             if highlight == b.data["index"]:
-                d.rounded_rectangle([CONTENT_X0 - 14, b.y, CONTENT_X1 + 14, b.y + b.h], radius=22,
+                d.rounded_rectangle([CONTENT_X0 - 14, b.y, x1 + 14, b.y + b.h], radius=22,
                                     fill=(40, 70, 115, 255))
                 d.rounded_rectangle([CONTENT_X0 - 14, b.y, CONTENT_X0 - 4, b.y + b.h], radius=5, fill=YELLOW + (255,))
             else:
-                d.line([CONTENT_X0, b.y + b.h + 5, CONTENT_X1, b.y + b.h + 5], fill=(255, 255, 255, 40), width=2)
+                d.line([CONTENT_X0, b.y + b.h + 5, x1, b.y + b.h + 5], fill=(255, 255, 255, 40), width=2)
             code = ICONS.get(it.get("icon", ""), ICONS["info"])
             d.text((CONTENT_X0 + 30, b.y + 12 + 30), chr(code), font=icon_font, fill=YELLOW, anchor="mm")
             x = CONTENT_X0 + ICON_COL
@@ -409,7 +441,7 @@ def render_board(script: dict, background: Image.Image, out: Path, highlight: in
             cw = chip_font.getlength(status) + 40
             yy += 70
             cy = {"values": yy - 66, "label": label_y, "own": yy}[b.data["chip"]]
-            cx0 = x if b.data["chip"] == "own" else CONTENT_X1 - cw
+            cx0 = x if b.data["chip"] == "own" else x1 - cw
             d.rounded_rectangle([cx0, cy, cx0 + cw, cy + 60], radius=30,
                                 fill=STATUS_COLORS.get(status, (120, 132, 150)) + (255,))
             d.text((cx0 + cw / 2, cy + 30), status, font=chip_font, fill=STATUS_TEXT.get(status, WHITE), anchor="mm")

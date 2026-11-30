@@ -74,6 +74,7 @@ def cmd_pipeline(args, settings) -> int:
                           max_new_topics_per_run=min(channel.max_new_topics_per_run, args.limit * 4))
     pipe = Pipeline(settings, channel, db, dry_run=args.dry_run)
     pipe.style_pick = None if args.style == "auto" else args.style
+    pipe.only_ids = {int(x) for x in args.ids.split(",") if x.strip()} if args.ids else set()
     report = pipe.run()
     for v in report.videos:  # relativer Pfad statt Container-Pfad; "#ID" verlinkt das Webinterface
         rel = v.relative_to(settings.root) if v.is_relative_to(settings.root) else v
@@ -206,13 +207,169 @@ def cmd_reschedule(args, settings) -> int:
     yt = manage_client(channel)
     sync_channel(db, channel, client=yt)  # erst den Stand von YouTube übernehmen
     old = db.get(args.topic_id).publish_at
-    new = reschedule(db, yt, args.topic_id, parse_publish_at(args.when, datetime.now(timezone.utc)))
+    new = reschedule(db, yt, args.topic_id, parse_publish_at(args.when, datetime.now(timezone.utc)),
+                     allow_countdown_mismatch=args.force)
     t = db.get(args.topic_id)
     seen = verify_publish_at(yt, t.youtube_id, new)  # Gegenprobe per videos.list (mit Wartezeit)
     if seen != new:
         raise RuntimeError(f"Gegenprobe: YouTube meldet nach 70 s noch {seen} statt {new}")
     report(OK, f"#{t.id} umgeplant: {fmt_dt(old)} → {fmt_dt(new)} (per videos.list bestätigt)")
     return 0
+
+
+def cmd_countdown(args, settings) -> int:
+    """Countdown-Serie: recherchierte Folge anlegen (add), Übersicht (list), Termin verschieben (move)."""
+    import json as _json
+    from datetime import date, datetime, timezone
+
+    from .countdown import (SERIES_FIRST, SERIES_LAST, apply_countdown, days_left, series_days, slot_for)
+    from .result import OK, WARN, report
+    from .sources import fetch_article
+
+    db, channel = _db(settings, False), get_channel(args.channel)
+    episodes = [t for t in db.recent_topics(list(Status), 2000, channel.key)
+                if t.style_pick == "v4.1" and t.status not in (Status.VERWORFEN, Status.ABGELEHNT)]
+    if args.action == "list":
+        by_day = {}
+        for t in episodes:
+            if t.publish_at:
+                by_day.setdefault(datetime.fromisoformat(t.publish_at.replace("Z", "+00:00")).date(), []).append(t)
+        d = SERIES_FIRST
+        from datetime import timedelta
+        while d <= SERIES_LAST:
+            ts = by_day.get(d, [])
+            n = (date(2027, 1, 1) - d).days
+            line = " | ".join(f"#{t.id} {t.status} {(t.script or {}).get('title_core', t.title)[:60]}" for t in ts)
+            print(f"{d:%a %d.%m.}  Noch {n:>2}  {line or '– frei –'}")
+            d += timedelta(days=1)
+        gaps = series_days(set(by_day))
+        report(OK, f"{len(episodes)} Folgen angelegt, {len(gaps)} Serientage ohne Folge")
+        return 0
+    day = date.fromisoformat(args.date)
+    if not SERIES_FIRST <= day <= SERIES_LAST:
+        raise ValueError(f"{day} liegt nicht im Serienzeitraum {SERIES_FIRST}–{SERIES_LAST}")
+    slot = slot_for(day)
+    clash = [t for t in episodes if t.publish_at == slot and (args.action == "add" or t.id != args.topic_id)]
+    if clash:
+        raise ValueError(f"Am {day} ist schon Folge #{clash[0].id} geplant")
+    if args.action == "add":
+        if not args.urls:
+            raise ValueError("Mindestens eine amtliche Quelle (URL) angeben")
+        parts = []
+        for i, url in enumerate(args.urls, 1):
+            art = fetch_article(url)
+            minimum = 300 if i == 1 else 80  # Nebenquellen dürfen kurz sein (z. B. Verordnungstext)
+            if len(art.text) < minimum:
+                raise ValueError(f"Quelle {url}: kaum Text extrahiert ({len(art.text)} Zeichen) – andere URL nehmen")
+            parts.append(f"[Quelle {i}: {url}]\n{art.text}")
+            print(f"Quelle {i}: {len(art.text)} Zeichen  {url}")
+        tid = db.add_topic(channel.key, args.urls[0], args.source or "Countdown-Recherche", args.title,
+                           summary=args.title, published_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        if tid is None:
+            raise ValueError(f"URL schon als Thema vorhanden: {args.urls[0]}")
+        db.update_fields(tid, source_text="\n\n".join(parts), style_pick="v4.1", publish_at=slot,
+                         sources_json=_json.dumps(args.urls[1:]), triage="ok: Countdown-Recherche", triage_score="5")
+        report(OK, f"Folge #{tid} angelegt: Noch {days_left(slot)} Tage ({day:%d.%m.}, 14:00) – erzeugen mit "
+                   f"pipeline --ids {tid}")
+        return 0
+    # move
+    t = db.get(args.topic_id)
+    if t.style_pick != "v4.1":
+        raise ValueError(f"#{t.id} ist keine Countdown-Folge")
+    if t.status == Status.HOCHGELADEN:
+        report(WARN, f"#{t.id} ist schon hochgeladen und zeigt „Noch {(t.script or {}).get('countdown')} Tage“ – "
+                     f"neuer Termin ergäbe {days_left(slot)}. Nicht automatisch neu hochgeladen: neu erzeugen oder "
+                     "bewusst mit `reschedule --force` verschieben.")
+        return 1
+    script = apply_countdown(t.script, slot) if t.script else None
+    db.update_fields(t.id, publish_at=slot, **({"script_json": _json.dumps(script, ensure_ascii=False, indent=2)}
+                                               if script else {}))
+    report(OK, f"#{t.id} → {day:%d.%m.} 14:00, Noch {days_left(slot)} Tage (Video wird beim Upload neu gerendert)")
+    return 0
+
+
+def cmd_import_script(args, settings) -> int:
+    """Skript, das außerhalb der Pipeline geschrieben wurde (z. B. in einer Claude-Code-Sitzung über das Abo),
+    mit denselben Prüfungen übernehmen: Regeln/Hook/Layout (Fehler → nicht übernommen), Belege und Zahlen gegen den
+    Quelltext, Status, Dubletten (Hinweise → Freigabe-Karte). Danach `render --ids`."""
+    import json as _json
+    from pathlib import Path
+
+    from .countdown import loads_sources, script_json_v41, validate_v41
+    from .infotafel import script_json_v4, validate_v4
+    from .merkliste import MerklisteScript, status_warnings, unverified_items
+    from .result import ERROR, OK, report
+    from .triage import covered_listing, similar_scripts
+
+    db = _db(settings, False)
+    topic = db.get(args.topic_id)
+    if topic.status != Status.NEU:
+        raise ValueError(f"#{topic.id} hat Status {topic.status} – nur offene Themen (neu)")
+    style_key = topic.style_pick or "v4"
+    if style_key not in ("v4", "v4.1"):
+        raise ValueError(f"Import nur für v4/v4.1, nicht {style_key}")
+    merk = MerklisteScript.model_validate(_json.loads(Path(args.file).read_text(encoding="utf-8")))
+    if merk.discard or not merk.list_possible:
+        raise ValueError("Skript ist als verworfen/nicht listenfähig markiert – nichts zu übernehmen")
+    problems = validate_v41(merk) if style_key == "v4.1" else validate_v4(merk)
+    if problems:
+        for p in problems:
+            print("  -", p)
+        report(ERROR, f"#{topic.id}: {len(problems)} Regelverstöße – nicht übernommen")
+        return 1
+    data = (script_json_v41(merk, topic.publish_at, loads_sources(topic.sources_json)) if style_key == "v4.1"
+            else script_json_v4(merk))
+    items = data["items"]
+    warnings = unverified_items(items, topic.source_text or "") + status_warnings(items, data.get("headline", ""))
+    covered = [(t.id, t.script or {}) for t in db.covered_topics(topic.channel) if t.id != topic.id]
+    if similar := similar_scripts(data, covered):
+        titles = dict(covered)
+        warnings.append("Ähnliches Thema schon vorhanden: " + " | ".join(f"#{i} {titles[i].get('title', '')}"
+                                                                         for i in similar))
+    warnings.append("Skript in Claude-Code-Sitzung geschrieben (Abo), Prüfungen wie Pipeline")
+    from . import styles
+    style = styles.get(style_key)
+    db.transition(topic.id, Status.SKRIPT, script_json=_json.dumps(data, ensure_ascii=False, indent=2),
+                  note="\n⚠️ ".join(warnings), style=style.db_value)
+    for w in warnings:
+        print("  Hinweis:", w)
+    report(OK, f"#{topic.id} übernommen ({style.label}): {data['title']}")
+    return 0
+
+
+@_locked
+def cmd_render(args, settings) -> int:
+    """Nur rendern (TTS + Video) für Themen im Status skript – kein Anthropic-Aufruf."""
+    from .pipeline import Pipeline
+    from .render import probe_duration
+    from .result import ERROR, OK, WARN, report
+
+    db, channel = _db(settings, False), get_channel(args.channel)
+    pipe = Pipeline(settings, channel, db)
+    ids = [int(x) for x in args.ids.split(",") if x.strip()]
+    done, failed = [], []
+    for tid in ids:
+        topic = db.get(tid)
+        if topic.status != Status.SKRIPT:
+            failed.append(f"#{tid}: Status {topic.status}, nicht skript")
+            continue
+        try:
+            path = pipe._render_one(topic)
+            db.transition(tid, Status.VIDEO, video_path=str(path), video_seconds=f"{probe_duration(path):.1f}")
+            done.append(tid)
+            print(f"Video #{tid} fertig: {path}")
+        except Exception as exc:
+            log.exception("Render #%s fehlgeschlagen", tid)
+            db.transition(tid, Status.FEHLER, note=f"#{tid} Render: {type(exc).__name__}: {exc}"[:1000])
+            failed.append(f"#{tid}: {type(exc).__name__}: {str(exc)[:160]}")
+    for f in failed:
+        print("  -", f)
+    status = OK if done and not failed else (WARN if done else ERROR)
+    report(status, f"{len(done)} von {len(ids)} Videos gerendert" + (f", {len(failed)} Fehler" if failed else ""))
+    if done:
+        notify(settings, f"🎬 [{channel.key}] {len(done)} Videos gerendert ({', '.join(f'#{i}' for i in done)}) – "
+                         "kommen gleich zur Freigabe.")
+    return 0 if done or not ids else 1
 
 
 def cmd_sync(args, settings, db=None) -> int:
@@ -489,6 +646,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sp = add("pipeline", cmd_pipeline, "Quellen abrufen, Skripte schreiben, Videos rendern", dry=True)
     sp.add_argument("--limit", type=int, default=0, help="max. Anzahl Videos in diesem Lauf")
+    sp.add_argument("--ids", default="", help="nur diese Themen skripten (Komma-Liste, z. B. nach Freigabe der Themenliste)")
     sp.add_argument("--style", choices=["auto", *styles.creatable_keys()], default="auto",
                     help="Stil für alle Videos dieses Laufs (auto = aktive Stile aus den Einstellungen abwechselnd)")
     add("collect", cmd_collect, "nur Quellen abrufen")
@@ -505,9 +663,23 @@ def main(argv: list[str] | None = None) -> int:
                     help="alle Videos dieses Laufs sofort öffentlich hochladen (ohne Termin)")
     sp = add("check-public", cmd_check_public, "YouTube-Abgleich + Vorrat + Analytics (täglich)")
     sp.add_argument("--id", action="append", default=[], help="zusätzliche YouTube-Video-ID")
+    sp = add("import-script", cmd_import_script, "extern geschriebenes Skript (JSON) prüfen und übernehmen",
+             channel=False)
+    sp.add_argument("topic_id", type=int)
+    sp.add_argument("file", help="JSON im Format MerklisteScript")
+    sp = add("render", cmd_render, "nur rendern (TTS + Video), ohne Claude")
+    sp.add_argument("--ids", required=True, help="Komma-Liste von Themen im Status skript")
+    sp = add("countdown", cmd_countdown, "Countdown-Serie 2027: Folge anlegen/auflisten/verschieben")
+    sp.add_argument("action", choices=["add", "list", "move"])
+    sp.add_argument("--date", help="Serientag JJJJ-MM-TT (Termin 14:00 Berlin)")
+    sp.add_argument("--title", default="", help="Arbeitstitel der Folge (add)")
+    sp.add_argument("--source", default="", help="Quellenname (add), z. B. 'Deutsche Rentenversicherung'")
+    sp.add_argument("--topic-id", type=int, help="Folge (move)")
+    sp.add_argument("urls", nargs="*", help="amtliche Quellen (add), die erste ist die Hauptquelle")
     sp = add("reschedule", cmd_reschedule, "Termin eines privaten Videos per API ändern")
     sp.add_argument("topic_id", type=int)
     sp.add_argument("when", metavar="'JJJJ-MM-TT HH:MM'", help="neuer Termin, Berliner Zeit")
+    sp.add_argument("--force", action="store_true", help="Countdown-Folge trotz falscher Zahl verschieben")
     add("sync", cmd_sync, "YouTube-Abgleich: Sichtbarkeit + Termine aus YouTube übernehmen (stündlich im Web)")
     sp = add("research", cmd_research, "Ausreißer-Recherche: erfolgreiche Shorts kleiner Kanäle (YouTube Data API)")
     sp.add_argument("--terms", type=int, default=0, help="nur die ersten N Suchbegriffe aus research.yaml")

@@ -284,12 +284,19 @@ def run_uploads(settings: Settings, db: Database, channel: ChannelConfig, *, dry
     taken = db.taken_publish_slots(channel.key)
     youtube = None if dry_run else youtube_client(channel)
     done, errors, stopped, deadline_skips = [], [], None, []
+    from . import styles
     for topic in pending:
-        slot = topic.publish_at
+        style = styles.of_topic(topic)
+        fixed = style.fixed_slot(topic)  # Countdown-Folge: an ihren Tag gebunden
+        slot = topic.publish_at or fixed
         if immediate:
             slot = None
         elif publish_at:
             slot, publish_at = publish_at, None  # Wunschtermin nur für das erste Video
+        elif fixed and (not slot or datetime.fromisoformat(slot.replace("Z", "+00:00")) < now + MIN_LEAD):
+            deadline_skips.append(f"#{topic.id}: Countdown-Termin {slot} ist vorbei – Folge neu datieren "
+                                  "(countdown move)")
+            continue
         elif not slot or datetime.fromisoformat(slot.replace("Z", "+00:00")) < now + MIN_LEAD:
             choice = choose_slot(upcoming_free_slots(channel.publish_slots, taken, now, 40),
                                  deadline_of(topic.script, now.date()), now)
@@ -299,15 +306,20 @@ def run_uploads(settings: Settings, db: Database, channel: ChannelConfig, *, dry
                 deadline_skips.append(f"#{topic.id}: {choice.warning}")
                 continue
             slot = choice.slot
-        body = build_metadata(topic, channel, slot)
         video_path, style_fields = topic.video_path, {}
         if not dry_run:
-            from . import styles
-            try:  # z. B. v4: Abo-Haken A/B wählen, bei B Tafel neu rendern
-                video_path, style_fields = styles.of_topic(topic).prepare_upload(db, channel, topic, slot, now)
-            except Exception:
-                log.exception("#%s: Vorbereitung (Stil) fehlgeschlagen – Upload mit vorhandenem Video", topic.id)
+            try:  # v4: Abo-Haken A/B, bei B neu rendern · v4.1: Zahl/Titel zum Termin, ggf. neu rendern
+                video_path, style_fields = style.prepare_upload(db, channel, topic, slot, now)
+            except Exception as exc:
+                log.exception("#%s: Vorbereitung (Stil) fehlgeschlagen", topic.id)
+                if getattr(style, "must_prepare", False):  # Countdown: falsche Zahl wäre schlimmer als kein Upload
+                    errors.append(f"#{topic.id}: Vorbereitung fehlgeschlagen ({type(exc).__name__}) – nicht hochgeladen")
+                    continue
                 video_path, style_fields = topic.video_path, {}
+            if "script_json" in style_fields:  # Titel/Beschreibung aus dem neuen Skript
+                from dataclasses import replace as _replace
+                topic = _replace(topic, script_json=style_fields["script_json"])
+        body = build_metadata(topic, channel, slot)
         if dry_run:
             if slot:
                 taken.add(slot)
@@ -329,9 +341,15 @@ def run_uploads(settings: Settings, db: Database, channel: ChannelConfig, *, dry
         db.count_upload(day)
         extra = {"yt_published_at": to_utc_iso(now)} if slot is None else {}
         db.transition(topic.id, Status.HOCHGELADEN, youtube_id=video_id, publish_at=slot, **extra, **style_fields)
+        try:
+            notes = style.after_upload(db, channel, db.get(topic.id), video_id, youtube)
+        except Exception:
+            log.exception("#%s: Nacharbeit nach dem Upload fehlgeschlagen", topic.id)
+            notes = ["⚠️ Nacharbeit nach dem Upload fehlgeschlagen (Log)"]
         print(f"Hochgeladen: #{topic.id} → Video-ID: {video_id}  https://youtu.be/{video_id}  "
               + ("(sofort öffentlich)" if slot is None else f"(privat, geplant {slot})"), flush=True)
-        done.append(format_upload_line(topic, body["snippet"]["title"], video_id, slot))
+        done.append(format_upload_line(topic, body["snippet"]["title"], video_id, slot)
+                    + "".join(f"\n{n}" for n in notes))
 
     if dry_run:
         report(OK, f"Dry-Run: {plural(len(pending), 'Video', 'Videos')} würden hochgeladen.")

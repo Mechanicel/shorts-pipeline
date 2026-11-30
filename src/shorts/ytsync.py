@@ -237,6 +237,8 @@ def sync_channel(db: Database, channel: ChannelConfig, *, client=None, client_fa
             res.findings.append(f"#{t.id} Termin vorbei, aber nicht öffentlich")
         elif st.visibility == DELETED and t.yt_visibility != DELETED:
             res.findings.append(f"#{t.id} neu gelöscht")
+        if st.visibility not in (PUBLIC, DELETED) and (why := countdown_mismatch(t, when)):
+            res.findings.append(f"#{t.id} Countdown: {why} (Termin in Studio geändert?)")
         info = st.published_at if st.visibility == PUBLIC else (f"Termin {when}" if when else "ohne Termin")
         res.lines.append(f"#{t.id:<5} {t.youtube_id}  {st.visibility:<14} {info or ''}  {title[:70]}"
                          + ("  (in Studio geändert)" if studio else ""))
@@ -293,7 +295,20 @@ def check_new_slot(db: Database, topic: Topic, publish_at: str, now: datetime) -
             raise RescheduleError(f"#{other.id} hat schon denselben Termin")
 
 
-def reschedule(db: Database, youtube, topic_id: int, publish_at: str, now: datetime | None = None) -> str:
+def countdown_mismatch(topic: Topic, publish_at: str | None) -> str | None:
+    """Countdown-Folge: passt die Zahl im (schon hochgeladenen) Video noch zum Termin?"""
+    s = topic.script or {}
+    if s.get("style") != "v4.1-countdown" or not publish_at or s.get("countdown") is None:
+        return None
+    from .countdown import days_left
+    n = days_left(publish_at)
+    if n != s["countdown"]:
+        return f"Video zeigt „Noch {s['countdown']} Tage“, der Termin ergibt {n}"
+    return None
+
+
+def reschedule(db: Database, youtube, topic_id: int, publish_at: str, now: datetime | None = None,
+               allow_countdown_mismatch: bool = False) -> str:
     """Termin eines hochgeladenen, privaten Videos per API ändern; YouTube-Antwort → DB. Liefert den neuen Termin.
     Öffentliche Videos werden nie angefasst. Kosten: videos.list 1 + videos.update 50 Einheiten."""
     now = now or datetime.now(timezone.utc)
@@ -301,6 +316,9 @@ def reschedule(db: Database, youtube, topic_id: int, publish_at: str, now: datet
     if topic.status != Status.HOCHGELADEN or not topic.youtube_id:
         raise RescheduleError(f"#{topic_id} ist nicht hochgeladen")
     check_new_slot(db, topic, publish_at, now)
+    if (why := countdown_mismatch(topic, publish_at)) and not allow_countdown_mismatch:
+        raise RescheduleError(f"#{topic_id}: {why} – hochgeladenes Video müsste neu gerendert und neu hochgeladen "
+                              "werden. Nicht automatisch; bewusst mit --force verschieben oder neu erzeugen.")
     resp = youtube.videos().list(part="status", id=topic.youtube_id).execute()
     if not resp.get("items"):
         raise RescheduleError(f"#{topic_id}: Video {topic.youtube_id} nicht gefunden")
@@ -340,3 +358,52 @@ def verify_publish_at(youtube, video_id: str, expected: str, tries: int = 8, wai
         if attempt < tries - 1:
             sleep(wait)
     return seen
+
+
+def unschedule(db: Database, youtube, topic_id: int) -> None:
+    """Termin eines privaten Videos entfernen (bleibt privat, „Reserve“). Öffentliche Videos nie anfassen."""
+    topic = db.get(topic_id)
+    resp = youtube.videos().list(part="status", id=topic.youtube_id).execute()
+    if not resp.get("items"):
+        raise RescheduleError(f"#{topic_id}: Video {topic.youtube_id} nicht gefunden")
+    status = resp["items"][0]["status"]
+    if status.get("privacyStatus") != "private":
+        raise RescheduleError(f"#{topic_id} ist {status.get('privacyStatus')} – nur private Videos")
+    body_status = {k: v for k, v in status.items() if k in WRITABLE_STATUS and k != "publishAt"}
+    body_status["privacyStatus"] = "private"
+    youtube.videos().update(part="status", body={"id": topic.youtube_id, "status": body_status}).execute()
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    note = ((topic.note + "\n") if topic.note else "") + f"Reserve: Termin {topic.publish_at} entfernt ({now_iso})"
+    db.update_fields(topic_id, publish_at=None, yt_publish_prev=topic.publish_at, yt_publish_set_at=now_iso,
+                     yt_publish_changed_at=None, note=note)
+    log.info("#%s: Termin %s entfernt (Reserve)", topic_id, topic.publish_at)
+
+
+def add_to_series_playlist(db: Database, youtube, channel: str, video_id: str, sleep=None) -> str:
+    """Playlist „Countdown 2027“ bei Bedarf anlegen (50 Einheiten, einmalig) und das Video anhängen (50)."""
+    import time
+
+    from .countdown import PLAYLIST_DESCRIPTION, PLAYLIST_TITLE
+    sleep = sleep or time.sleep
+    key = f"playlist_countdown_{channel}"
+    playlist_id = db.get_setting(key)
+    if not playlist_id:
+        resp = youtube.playlists().insert(part="snippet,status", body={
+            "snippet": {"title": PLAYLIST_TITLE, "description": PLAYLIST_DESCRIPTION, "defaultLanguage": "de"},
+            "status": {"privacyStatus": "public"}}).execute()
+        playlist_id = resp["id"]
+        db.set_setting(key, playlist_id)
+        log.info("Playlist „%s“ angelegt: %s", PLAYLIST_TITLE, playlist_id)
+    body = {"snippet": {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}}
+    for attempt in range(1, 5):  # frisch angelegte Playlist: YouTube meldet anfangs 409 SERVICE_UNAVAILABLE
+        try:
+            youtube.playlistItems().insert(part="snippet", body=body).execute()
+            return playlist_id
+        except Exception as exc:
+            from .upload import http_error_reason
+            reason, status = http_error_reason(exc) if hasattr(exc, "resp") else ("", 0)
+            if attempt == 4 or not (status in (409, 429) or status >= 500):
+                raise
+            log.warning("Playlist-Eintrag Versuch %d: %s %s – neuer Versuch", attempt, status, reason)
+            sleep(5 * attempt)
+    return playlist_id

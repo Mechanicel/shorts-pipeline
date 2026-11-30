@@ -30,6 +30,7 @@ class Style:
     label = ""               # Anzeige: "v2 · Hook-Tafel"
     color = "#94a3b8"        # Diagrammfarbe (Statistik)
     creatable = True         # False = nur noch für alte Videos (Anzeige/Statistik)
+    auto = True              # False = nie in „Abwechselnd“, nur von Hand gewählt (z. B. Countdown-Folgen)
     always_possible = True   # False = kann „passt nicht“ melden (z. B. v3 ohne Liste) → Ersatzstil
     has_board = False        # Tafel-Bild board.png neben dem Video (Freigabe, Telegram)
     card_template = ""       # Jinja-Teilvorlage für die Freigabe-Karte (templates/styles/…)
@@ -68,6 +69,14 @@ class Style:
         """Kurz vor dem Upload (Termin steht fest): Videodatei und zusätzliche DB-Felder. Standard: unverändert."""
         return topic.video_path or "", {}
 
+    def fixed_slot(self, topic: "Topic") -> str | None:
+        """Termin, an den das Video gebunden ist (Countdown-Folge); None = normale Slot-Vergabe."""
+        return None
+
+    def after_upload(self, db: "Database", channel: Any, topic: "Topic", video_id: str, youtube: Any) -> list[str]:
+        """Nach erfolgreichem Upload (z. B. Playlist). Liefert Hinweise für die Telegram-Meldung."""
+        return []
+
 
 class LegacyStyle(Style):
     """Erste Videos ohne gespeicherten Stil – nur Anzeige und Statistik."""
@@ -86,9 +95,10 @@ class LegacyStyle(Style):
 
 def _build() -> dict[str, Style]:
     from .hook_tafel import HookTafel
+    from .countdown import Countdown
     from .infotafel import InfoTafel
     from .merkliste import Merkliste
-    styles: list[Style] = [LegacyStyle(), HookTafel(), Merkliste(), InfoTafel()]  # älteste zuerst; neue hinten
+    styles: list[Style] = [LegacyStyle(), HookTafel(), Merkliste(), InfoTafel(), Countdown()]  # neue hinten
     return {s.key: s for s in styles}
 
 
@@ -134,24 +144,30 @@ def of_script(script: dict | None) -> Style:
 
 
 # ------------------------------------------------------------------ aktive Stile je Kanal (Einstellungen)
+def auto_keys() -> list[str]:
+    """Stile, die „Abwechselnd“ automatisch vergeben darf."""
+    return [k for k in creatable_keys() if registry()[k].auto]
+
+
 def default_active(style_mode: str) -> list[str]:
     mode = (style_mode or "alternate").lower()
-    if mode in registry() and registry()[mode].creatable:
+    if mode in registry() and registry()[mode].creatable and registry()[mode].auto:
         return [mode]
     try:
-        return [get(mode).key] if get(mode).creatable else creatable_keys()
+        st = get(mode)
+        return [st.key] if st.creatable and st.auto else auto_keys()
     except KeyError:
-        return creatable_keys()  # alternate
+        return auto_keys()  # alternate
 
 
 def active_keys(db: "Database", channel: str, style_mode: str) -> list[str]:
     stored = db.get_setting(f"styles_{channel}")
-    keys = [k for k in (stored or []) if k in creatable_keys()]
+    keys = [k for k in (stored or []) if k in auto_keys()]
     return keys or default_active(style_mode)
 
 
 def save_active(db: "Database", channel: str, keys: list[str]) -> list[str]:
-    keys = [k for k in creatable_keys() if k in keys]  # Reihenfolge wie im Register, nur gültige
+    keys = [k for k in auto_keys() if k in keys]  # Reihenfolge wie im Register, nur gültige
     if not keys:
         return ["Mindestens einen Stil für „Abwechselnd“ auswählen."]
     db.set_setting(f"styles_{channel}", keys)

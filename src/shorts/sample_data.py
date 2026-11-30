@@ -77,3 +77,7 @@ SAMPLE_V3 = {
 SAMPLE_V4 = {**SAMPLE_V3,
              "narration": "Du zahlst bald kein Rückporto mehr. Hier alles auf einen Blick, "
                           "was sich ab März für dich ändert."}
+
+# Stil v4.1 (fiktiv): Countdown-Folge, 3 Punkte, Titel ohne Serienpräfix
+SAMPLE_V41 = {**SAMPLE_V4, "items": SAMPLE_V3["items"][:3],
+              "title": "Rücksendung – 30 Tage Zeit statt 14"}

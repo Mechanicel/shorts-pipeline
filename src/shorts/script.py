@@ -289,6 +289,15 @@ class ClaudeScriptWriter:
                                  source_name=source_name, text=text, source_date=source_date, today=today,
                                  covered=covered)
 
+    def write_v41(self, *, headline: str, url: str, source_name: str, text: str, source_date: str = "unbekannt",
+                  today: str = "", covered: str = "(none)"):
+        """Stil v4.1 „Countdown bis 2027“: wie v4, Tafel mit Serienkopf in der Safe Zone."""
+        from .countdown import V41_SYSTEM, validate_v41
+        from .infotafel import MAX_RETRIES_V4
+        return self._write_board(V41_SYSTEM, validate_v41, MAX_RETRIES_V4, "Countdown", headline=headline, url=url,
+                                 source_name=source_name, text=text, source_date=source_date, today=today,
+                                 covered=covered)
+
     def _write_board(self, system_template: str, validate, retries: int, name: str, *, headline: str, url: str,
                      source_name: str, text: str, source_date: str, today: str, covered: str):
         from datetime import date
@@ -337,6 +346,11 @@ class SampleScriptWriter:
         from . import sample_data
         from .merkliste import MerklisteScript
         return MerklisteScript.model_validate(sample_data.SAMPLE_V4)
+
+    def write_v41(self, **kw):
+        from . import sample_data
+        from .merkliste import MerklisteScript
+        return MerklisteScript.model_validate(sample_data.SAMPLE_V41)
 
 
 def script_to_json(script: ShortScript) -> str:

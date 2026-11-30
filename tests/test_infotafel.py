@@ -43,8 +43,8 @@ def test_prompt_enthaelt_v4_regeln() -> None:
     assert "aged 55+" in V4_SYSTEM and "Keine Änderung mit Datum" in V4_SYSTEM and "Bist du über 63?" in V4_SYSTEM
 
 
-def test_v4_ist_einziger_erzeugbarer_stil() -> None:
-    assert styles.creatable_keys() == ["v4"]
+def test_v4_ist_einziger_automatischer_stil() -> None:
+    assert styles.creatable_keys() == ["v4", "v4.1"] and styles.auto_keys() == ["v4"]   # v4.1 nur von Hand
     db = Database(":memory:")
     db.set_setting("styles_de", ["v3"])                       # alte Einstellung → fällt auf v4
     assert styles.active_keys(db, "de", "alternate") == ["v4"]
