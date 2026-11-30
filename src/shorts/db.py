@@ -157,6 +157,8 @@ class Topic:
     created_at: str
     updated_at: str
     style_pick: str | None = None  # von Hand gewählter Stil (v2/v3); None = automatisch nach STYLE_MODE
+    yt_publish_prev: str | None = None        # Termin vor der letzten Änderung in YouTube Studio
+    yt_publish_changed_at: str | None = None  # wann der Abgleich die Studio-Änderung erkannt hat
 
     @property
     def script(self) -> dict[str, Any] | None:
@@ -188,7 +190,8 @@ class Database:
         """Fehlende Spalten bei bestehenden Datenbanken ergänzen (nur additive Änderungen)."""
         wanted = {"topics": ("background_credit", "cost_json", "yt_visibility", "yt_checked_at", "yt_published_at",
                              "triage", "triage_score", "style", "yt_viewed_rate", "yt_views_72h",
-                             "video_seconds", "yt_deleted_at", "style_pick"),
+                             "video_seconds", "yt_deleted_at", "style_pick", "yt_publish_prev",
+                             "yt_publish_changed_at"),
                   "job_runs": ("result_status", "result_summary")}
         # Alte Einheiten-Zählung (1.600 je Upload) einmalig in Upload-Anzahl übernehmen
         if not self._conn.execute("SELECT 1 FROM upload_counts LIMIT 1").fetchone():
@@ -274,12 +277,24 @@ class Database:
             row = self._conn.execute("SELECT cost_json FROM topics WHERE id=?", (topic_id,)).fetchone()
             self.update_fields(topic_id, cost_json=add_part(row[0], part, usd))
 
+    # Belegt einen Termin: noch nicht öffentlich, nicht gelöscht, nicht verworfen/abgelehnt. Öffentliche Videos zählen
+    # nie als Termin – auch wenn publish_at noch einen alten Wert hat (z. B. in Studio vorgezogen, vor dem Abgleich).
+    _PLANNED = ("publish_at IS NOT NULL AND COALESCE(yt_visibility,'') NOT IN ('gelöscht','öffentlich') "
+                "AND status NOT IN ('verworfen','abgelehnt')")
+
     def taken_publish_slots(self, channel: str) -> set[str]:
-        """Vergebene Termine – ohne gelöschte Videos (deren Slot ist wieder frei)."""
-        rows = self._conn.execute(
-            "SELECT publish_at FROM topics WHERE channel=? AND publish_at IS NOT NULL "
-            "AND COALESCE(yt_visibility,'') != 'gelöscht'", (channel,))
+        """Vergebene Termine (UTC-ISO)."""
+        rows = self._conn.execute(f"SELECT publish_at FROM topics WHERE channel=? AND {self._PLANNED}", (channel,))
         return {r[0] for r in rows}
+
+    def planned_topics(self, channel: str, after: str | None = None) -> list[Topic]:
+        """Videos mit Termin (hochgeladen-privat oder freigegeben mit Wunschtermin), aufsteigend."""
+        sql = f"SELECT * FROM topics WHERE channel=? AND {self._PLANNED}"
+        args: list[Any] = [channel]
+        if after:
+            sql += " AND publish_at > ?"
+            args.append(after)
+        return [Topic.from_row(r) for r in self._conn.execute(sql + " ORDER BY publish_at, id", args)]
 
     def style_counts(self, channel: str, days: int = 30) -> dict[str, int]:
         """Wie viele Themen der letzten N Tage welchen Stil bekamen (für STYLE_MODE=alternate)."""
@@ -290,10 +305,9 @@ class Database:
         return {r[0]: r[1] for r in rows}
 
     def planned_publish_times(self, channel: str) -> list[str]:
-        """Termine hochgeladener, nicht gelöschter Videos (für die Vorrats-Prüfung)."""
-        rows = self._conn.execute(
-            "SELECT publish_at FROM topics WHERE channel=? AND status=? AND publish_at IS NOT NULL "
-            "AND COALESCE(yt_visibility,'') != 'gelöscht'", (channel, Status.HOCHGELADEN))
+        """Termine hochgeladener, noch nicht öffentlicher Videos (für die Vorrats-Prüfung)."""
+        rows = self._conn.execute(f"SELECT publish_at FROM topics WHERE channel=? AND status=? AND {self._PLANNED}",
+                                  (channel, Status.HOCHGELADEN))
         return [r[0] for r in rows]
 
     def counts(self, channel: str | None = None) -> dict[str, int]:

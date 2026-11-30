@@ -27,6 +27,7 @@ from ..source_store import load_sources
 from ..review_bot import source_date_label
 from ..upload import (BERLIN, STUDIO_URL, parse_publish_at, quota_reset,
                       upcoming_free_slots, upload_status)
+from ..ytsync import last_sync, studio_marked
 from . import auth
 from .jobs import JobRunner, args_label, tail
 from .schedule import DAY_LABELS, DAYS, Scheduler, load_schedule, save_schedule
@@ -69,7 +70,7 @@ def job_label(args_json: str) -> str:
             return "Recherche · Muster auswerten"
         n = a[a.index("--terms") + 1] if "--terms" in a else "alle"
         return f"Recherche ({n} Suchbegriffe)"
-    return {"check-public": "Sichtbarkeit prüfen"}.get(kind, " ".join(a))
+    return {"check-public": "Abgleich mit YouTube", "sync": "Abgleich mit YouTube"}.get(kind, " ".join(a))
 
 
 def duration(job: dict) -> str:
@@ -295,6 +296,7 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
                     cost_month=d.costs_since(month_start, channel.key), style_choices=style_choices(),
                     active_styles=styles.active_keys(d, channel.key, s.style_mode), avg_video=avg_video, eur=s.eur_per_usd,
                     rows=timeline(d, channel.key, ctx["sched"]["publish_slots"], now), now=now,
+                    ysync=last_sync(d, channel.key),
                     in_work=d.by_status(Status.SKRIPT, channel.key))
 
     # ------------------------------------------------------------------ Freigabe
@@ -333,7 +335,7 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
             raise HTTPException(404)
         now = datetime.now(timezone.utc)
         return page(request, "video.html", msg=msg, err=err, t=t, s_=t.script or {}, state=video_state(t, now),
-                    style=STYLE_LONG.get(style_key(t), style_key(t)), stats=latest_stats(d).get(t.id),
+                    studio=studio_marked(t, now), style=STYLE_LONG.get(style_key(t), style_key(t)), stats=latest_stats(d).get(t.id),
                     history=d.visibility_history(t.id), format_cost=format_cost, eur=s.eur_per_usd,
                     studio_url=STUDIO_URL, source_date_label=source_date_label, word_count=word_count,
                     error=humanize_error(t.note) if t.status == Status.FEHLER else None,
@@ -493,7 +495,7 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
 
     @app.post("/actions/check-public")
     def check_public(request: Request):
-        return start("check-public", ["check-public", "--channel", current(request).key], "Sichtbarkeitsprüfung")
+        return start("check-public", ["check-public", "--channel", current(request).key], "Abgleich mit YouTube")
 
     @app.post("/topics/{topic_id}/{action}")
     def topic_action(topic_id: int, action: str, next: str = Form(""), style: str = Form("auto")):

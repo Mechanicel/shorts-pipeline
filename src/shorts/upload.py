@@ -251,11 +251,12 @@ def upload_status(settings: Settings, db: Database, now: datetime) -> dict:
 
 def run_uploads(settings: Settings, db: Database, channel: ChannelConfig, *, dry_run: bool = False,
                 now: datetime | None = None, publish_at: str | None = None, immediate: bool = False,
-                only: int | None = None, scheduled: bool = False, sleep=time.sleep) -> int:
+                only: int | None = None, scheduled: bool = False, sleep=time.sleep, sync=None) -> int:
     """Lädt freigegebene Videos hoch. Keine Vorab-Blockade: Uploads werden versucht, Googles Fehler entscheiden.
 
     publish_at (UTC-ISO): Wunschtermin fürs erste Video · immediate: alle sofort öffentlich ·
-    only: nur dieses Thema · scheduled: Timer-Lauf (wird bei gemeldeter Sperre bis zum Reset übersprungen).
+    only: nur dieses Thema · scheduled: Timer-Lauf (wird bei gemeldeter Sperre bis zum Reset übersprungen) ·
+    sync(db, channel): YouTube-Abgleich vor der Slot-Planung und nach den Uploads (ytsync.safe_sync).
     """
     now = now or datetime.now(timezone.utc)
     if scheduled and (block := active_block(db, now)):
@@ -278,6 +279,8 @@ def run_uploads(settings: Settings, db: Database, channel: ChannelConfig, *, dry
     day = quota_day(now)
     log.info("%d freigegeben · Uploads heute laut eigener Zählung: %d/%d (nur Info)",
              len(pending), db.uploads_on(day), settings.yt_uploads_per_day)
+    if sync and not dry_run:
+        sync(db, channel)  # Studio-Änderungen übernehmen, bevor Slots vergeben werden
     taken = db.taken_publish_slots(channel.key)
     youtube = None if dry_run else youtube_client(channel)
     done, errors, stopped, deadline_skips = [], [], None, []
@@ -325,6 +328,8 @@ def run_uploads(settings: Settings, db: Database, channel: ChannelConfig, *, dry
     if dry_run:
         report(OK, f"Dry-Run: {plural(len(pending), 'Video', 'Videos')} würden hochgeladen.")
         return 0
+    if sync and done:
+        sync(db, channel)  # Status der neuen Videos sofort aus YouTube übernehmen
 
     if deadline_skips:
         notify(settings, f"⏰ Upload [{channel.key}] – Frist zu knapp, nicht eingeplant:\n" + "\n".join(deadline_skips)

@@ -22,7 +22,8 @@ import sys
 from pathlib import Path
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload",
-          "https://www.googleapis.com/auth/yt-analytics.readonly"]  # Statistiken pro Video (seit 25.11.2026)
+          "https://www.googleapis.com/auth/yt-analytics.readonly",  # Statistiken pro Video (seit 25.11.2026)
+          "https://www.googleapis.com/auth/youtube"]  # Abgleich (videos.list) + Termine ändern/löschen (seit 30.11.2026)
 
 
 def main() -> int:

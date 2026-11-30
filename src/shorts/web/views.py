@@ -63,9 +63,13 @@ def video_state(topic: Topic, now: datetime) -> str:
     if topic.yt_visibility == "gelöscht":
         return "gelöscht"
     if topic.status == Status.HOCHGELADEN:
-        when = parse_iso(topic.yt_published_at or topic.publish_at)
-        if topic.yt_visibility == "öffentlich" or (when and when <= now and topic.yt_visibility != "privat"):
+        if topic.yt_visibility == "öffentlich":
             return "öffentlich"
+        when = parse_iso(topic.publish_at)
+        if topic.yt_visibility is None and when and when <= now:  # noch nie abgeglichen, Termin vorbei
+            return "öffentlich"
+        if topic.yt_visibility in ("privat", "nicht gelistet") and not when:
+            return "privat"   # ohne Termin (in Studio zurückgenommen)
         return "geplant"
     return {Status.NEU: "neu", Status.SKRIPT: "in Arbeit", Status.VIDEO: "wartet", Status.WARTET: "wartet",
             Status.FREIGEGEBEN: "freigegeben", Status.PAKET: "Paket gesendet", Status.ABGELEHNT: "abgelehnt",
@@ -122,21 +126,24 @@ class TimelineRow:
     style: str = ""
     state: str = "frei"
     is_next: bool = False
+    studio: bool = False      # Termin in YouTube Studio geändert (kurz markiert)
 
 
 def timeline(db: Database, channel: str, slots: list[str], now: datetime, n: int = 7) -> list[TimelineRow]:
-    """Die nächsten n Termine aus dem Wochenplan – belegt (mit Video) oder frei."""
-    upcoming = upcoming_free_slots(slots, set(), now, n) if slots else []
-    by_slot = {}
-    for t in db.by_status(Status.HOCHGELADEN, channel):
-        if t.publish_at and t.yt_visibility != "gelöscht":
-            by_slot[t.publish_at] = t
+    """Die nächsten n Termine: geplante Videos (Termin aus YouTube, auch außerhalb des Wochenplans) und freie
+    Plätze aus dem Wochenplan. Öffentliche und gelöschte Videos erscheinen hier nie."""
+    from ..ytsync import studio_marked
+    now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    planned = db.planned_topics(channel, after=now_iso)
+    taken = {t.publish_at for t in planned}
+    free = upcoming_free_slots(slots, taken, now, n) if slots else []
+    entries: list[tuple[str, Topic | None]] = [(t.publish_at, t) for t in planned] + [(f, None) for f in free]
+    entries.sort(key=lambda e: (e[0], e[1] is None))
     rows = []
-    for slot in upcoming:
-        t = by_slot.get(slot)
+    for slot, t in entries[:n]:
         rows.append(TimelineRow(slot, fmt_dt(slot), fmt_rel(slot, now), t,
                                 STYLE_SHORT.get(style_key(t), "") if t else "",
-                                video_state(t, now) if t else "frei"))
+                                video_state(t, now) if t else "frei", studio=bool(t and studio_marked(t, now))))
     if rows:
         rows[0].is_next = True
     return rows
@@ -188,7 +195,7 @@ def views_last_days(db: Database, days: int = 7, today: datetime | None = None, 
 
 
 # ------------------------------------------------------------------ Videos
-TABS = {"geplant": "Geplant", "oeffentlich": "Öffentlich", "abgelehnt": "Abgelehnt/Verworfen",
+TABS = {"geplant": "Geplant", "oeffentlich": "Veröffentlicht", "abgelehnt": "Abgelehnt/Verworfen",
         "geloescht": "Gelöscht"}
 
 
@@ -215,7 +222,7 @@ def video_rows(db: Database, channel: str, tab: str, now: datetime, stats: dict[
             t for t in db.by_status(Status.VERWORFEN, channel) if t.script_json]
     for t in topics:
         state = video_state(t, now)
-        if tab == "geplant" and state not in ("geplant", "Paket gesendet"):
+        if tab == "geplant" and state not in ("geplant", "Paket gesendet", "privat"):
             continue
         if tab == "oeffentlich" and state != "öffentlich":
             continue

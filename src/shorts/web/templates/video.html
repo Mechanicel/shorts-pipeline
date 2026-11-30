@@ -5,7 +5,8 @@
   <div><h1>#{{ t.id }} {{ s_.get("title", t.title) }}</h1>
     <div class="row" style="margin-top:8px">{{ ui.badge(state) }} <span class="style-tag">{{ style }}</span>{% if t.style_pick %} <span class="muted">Stil von Hand gewählt</span>{% endif %}
       {% if channels|length > 1 %}<span class="muted">Kanal {{ channel_name }}</span>{% endif %}
-      {% if t.publish_at and state != "gelöscht" %}<span class="muted">Termin {{ ui.when(t.publish_at) }}</span>{% endif %}
+      {% if t.publish_at and state not in ("gelöscht", "öffentlich") %}<span class="muted">Termin {{ ui.when(t.publish_at) }}</span>{% endif %}
+      {% if studio %}<span class="muted">in Studio geändert (vorher {{ t.yt_publish_prev | dt if t.yt_publish_prev else "kein Termin" }})</span>{% endif %}
       {% if state == "gelöscht" %}<span class="muted">gelöscht (erkannt {{ t.yt_deleted_at | dt if t.yt_deleted_at else "unbekannt" }})</span>{% endif %}</div></div>
   <div class="row">{% if t.youtube_id %}
     <a class="btn secondary" href="https://youtu.be/{{ t.youtube_id }}" target="_blank" rel="noopener">YouTube <span class="icon">&#xe0b9;</span></a>

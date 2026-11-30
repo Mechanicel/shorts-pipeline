@@ -10,7 +10,7 @@
       <select name="style" id="style" title="Stil">{% for key, label in style_choices.items() %}<option value="{{ key }}">{{ label }}{% if key == "auto" and active_styles|length > 1 %} ({{ active_styles|join(", ") }}){% elif key == "auto" %} ({{ active_styles[0] }}){% endif %}</option>{% endfor %}</select>
       <button {% if running %}disabled{% endif %}>Videos erstellen</button>
     </form>
-    <form method="post" action="/actions/check-public"><button class="secondary" {% if running %}disabled{% endif %}>Sichtbarkeit prüfen</button></form>
+    <form method="post" action="/actions/check-public"><button class="secondary" {% if running %}disabled{% endif %}>Mit YouTube abgleichen</button></form>
   </div>
 </div>
 
@@ -50,10 +50,11 @@
 
 <div class="section">
   <h2>Nächste 7 Termine</h2>
+  {% if ysync %}<p class="muted" style="margin:-4px 0 12px">Abgleich mit YouTube {{ ysync.at | dt }}{% if ysync.error %} · nur von außen geprüft, Termine aus Studio fehlen ({{ ysync.error }}){% endif %}</p>{% endif %}
   <div class="table-card"><table class="compact">
     <thead><tr><th style="width:240px">Termin</th><th>Video</th><th style="width:64px">Stil</th><th style="width:120px">Status</th></tr></thead>
     <tbody>{% for r in rows %}<tr{% if r.is_next %} style="box-shadow:inset 4px 0 0 var(--marker)"{% endif %}>
-      <td data-label="Termin" style="font-variant-numeric:tabular-nums;white-space:nowrap">{{ r.when }} <span class="muted">· {{ r.rel }}</span></td>
+      <td data-label="Termin" style="font-variant-numeric:tabular-nums;white-space:nowrap">{{ r.when }} <span class="muted">· {{ r.rel }}</span>{% if r.studio %}<br><span class="muted" title="vorher {{ r.topic.yt_publish_prev | dt if r.topic.yt_publish_prev else 'kein Termin' }}">in Studio geändert</span>{% endif %}</td>
       <td data-label="Video" class="title-cell">{% if r.topic %}<a class="rowlink" href="/videos/{{ r.topic.id }}">{{ (r.topic.script or {}).get("title", r.topic.title) | truncate(80) }}</a>{% else %}<span class="muted">frei</span>{% endif %}</td>
       <td data-label="Stil" class="inline">{% if r.style %}{{ ui.style(r.style) }}{% endif %}</td>
       <td data-label="Status" class="inline">{{ ui.badge(r.state) }}</td>

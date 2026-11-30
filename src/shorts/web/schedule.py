@@ -16,7 +16,8 @@ log = logging.getLogger(__name__)
 
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DAY_LABELS = dict(zip(DAYS, ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]))
-CHECK_TIME = "12:00"  # tägliche Sichtbarkeitsprüfung (YouTube → Datenbank)
+CHECK_TIME = "12:00"  # täglich: Abgleich + Vorrats-Prüfung + Analytics (Job „check-public“)
+SYNC_MINUTE = 7      # stündlicher YouTube-Abgleich (im Web-Prozess, ohne Eintrag unter Jobs)
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -103,7 +104,18 @@ class Scheduler:
         self._sched.add_job(self._launch, trigger_for(DAYS, CHECK_TIME),
                             args=["check-public", ["check-public", "--channel", ch], "zeitplan"],
                             id="check-public", misfire_grace_time=3600, coalesce=True)
+        # Stündlich YouTube → DB (Status, Termine aus Studio) – leise, Ergebnis in app_settings ytsync_<kanal>
+        self._sched.add_job(self._sync, CronTrigger(minute=SYNC_MINUTE, timezone=BERLIN), id="yt-sync",
+                            misfire_grace_time=1800, coalesce=True, max_instances=1)
         log.info("Zeitplan angewendet: %s", self.next_runs())
+
+    def _sync(self) -> None:
+        from ..ytsync import safe_sync
+        db = self._db_factory()
+        try:
+            safe_sync(db, self._channel)
+        finally:
+            db.close()
 
     def next_runs(self) -> dict[str, str]:
         """Nächste Läufe (deutscher Wochentag); leer, solange der Scheduler nicht läuft."""

@@ -167,16 +167,22 @@ def cmd_auth_check(args, settings) -> int:
     path.write_text(creds.to_json(), encoding="utf-8")
     path.chmod(0o600)
     print(f"Token für Kanal {args.channel} gültig (Refresh ok, Scopes: {', '.join(creds.scopes or [])}).")
+    from .ytsync import MANAGE_SCOPES
+    if not any(sc in (creds.scopes or []) for sc in MANAGE_SCOPES):
+        print("Hinweis: Scope 'youtube' fehlt – Abgleich nur von außen, Termine lassen sich nicht ändern. "
+              "auth_youtube.py neu ausführen.")
     return 0
 
 
 def cmd_check_public(args, settings) -> int:
+    """Täglich: YouTube-Abgleich (API, sonst von außen) + Vorrats-Prüfung + Analytics."""
     from .deadline import planned_stock, stock_warning, utc_now
     from .publiccheck import run_check
 
     db = _db(settings, False)
-    rc = run_check(db, args.channel, args.id)
-    # Vorrats-Prüfung (läuft täglich mit der Sichtbarkeitsprüfung): < 3 Tage geplant → Telegram
+    rc = cmd_sync(args, settings, db=db)
+    if args.id:  # zusätzliche IDs (nicht in der DB) wie bisher von außen prüfen
+        run_check(db, args.channel, args.id)
     stock = planned_stock(db.planned_publish_times(args.channel), utc_now())
     if warning := stock_warning(stock):
         log.warning(warning)
@@ -185,6 +191,29 @@ def cmd_check_public(args, settings) -> int:
         log.info("Vorrat: %d Videos an %d Tagen geplant", stock.videos, stock.days)
     _fetch_analytics(settings, db, args.channel)  # täglich mit der Sichtbarkeitsprüfung; Fehler stoppen nichts
     return rc
+
+
+def cmd_sync(args, settings, db=None) -> int:
+    """YouTube → DB: Sichtbarkeit, Termin (publishAt), Veröffentlichungszeit. YouTube gewinnt."""
+    from .result import OK, WARN, report
+    from .ytsync import sync_channel
+
+    db = db or _db(settings, False)
+    res = sync_channel(db, get_channel(args.channel))
+    for line in res.lines:
+        print(line)
+    for c in res.changes:
+        print("Geändert:", c)
+    if res.error:
+        print(f"Hinweis: YouTube-API nicht nutzbar ({res.error}) – von außen geprüft; Termine privater Videos unverändert.")
+    text = res.summary()
+    if res.findings:
+        report(WARN, f"{text} – " + "; ".join(res.findings))
+    elif res.error:
+        report(WARN, f"{text} – API: {res.error}")
+    else:
+        report(OK, f"{text} – alles wie erwartet.")
+    return 0
 
 
 def _fetch_analytics(settings, db, channel_key: str) -> dict | None:
@@ -409,8 +438,9 @@ def cmd_upload(args, settings) -> int:
         if args.sofort and args.publish_at:
             raise ValueError("--sofort und --publish-at schließen sich aus")
         at = parse_publish_at(args.publish_at, datetime.now(timezone.utc)) if args.publish_at else None
+        from .ytsync import safe_sync
         return run_uploads(settings, db, channel, dry_run=args.dry_run, publish_at=at, immediate=args.sofort,
-                           only=args.only, scheduled=args.scheduled)
+                           only=args.only, scheduled=args.scheduled, sync=safe_sync)
     if args.publish_at or args.sofort:
         raise ValueError("--publish-at/--sofort gibt es nur im API-Modus (--mode api)")
     if settings.upload_mode == "manual":
@@ -451,8 +481,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="Timer-Lauf: bei von Google gemeldeter Sperre bis zum Reset überspringen")
     sp.add_argument("--sofort", action="store_true",
                     help="alle Videos dieses Laufs sofort öffentlich hochladen (ohne Termin)")
-    sp = add("check-public", cmd_check_public, "prüft von außen, ob hochgeladene Videos öffentlich sind")
+    sp = add("check-public", cmd_check_public, "YouTube-Abgleich + Vorrat + Analytics (täglich)")
     sp.add_argument("--id", action="append", default=[], help="zusätzliche YouTube-Video-ID")
+    add("sync", cmd_sync, "YouTube-Abgleich: Sichtbarkeit + Termine aus YouTube übernehmen (stündlich im Web)")
     sp = add("research", cmd_research, "Ausreißer-Recherche: erfolgreiche Shorts kleiner Kanäle (YouTube Data API)")
     sp.add_argument("--terms", type=int, default=0, help="nur die ersten N Suchbegriffe aus research.yaml")
     sp.add_argument("--term", action="append", default=[], help="eigener Suchbegriff (mehrfach möglich)")
