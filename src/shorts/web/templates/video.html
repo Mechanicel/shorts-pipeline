@@ -52,6 +52,12 @@
   </div>
 
   <aside class="stack-16">
+    {% if state in ("geplant", "freigegeben", "privat") and (t.publish_at or t.status == "hochgeladen") %}<section class="card"><h2>Termin</h2>
+      {{ ui.schedule_form(t, "/videos/" ~ t.id, "Termin ändern") }}
+      <p class="muted" style="margin:8px 0 0">{% if t.status == "hochgeladen" %}Wird per YouTube-API umgeplant (privat bleibt privat){% else %}Gilt beim Upload{% endif %} · Europe/Berlin</p></section>{% endif %}
+    {% if discard_plan(t).allowed %}<section class="card"><h2>Verwerfen</h2>
+      <p class="muted">Raus aus der Warteschlange, Termin frei, Thema gesperrt{% if discard_plan(t).youtube_delete %}, privates Video wird nach Bestätigung auf YouTube gelöscht{% endif %}</p>
+      {{ ui.discard(t, "/videos/" ~ t.id, small=false) }}</section>{% endif %}
     <section class="card"><h2>Zahlen</h2>
       {% if stats %}<table><tbody>
         <tr><td>Aufrufe</td><td class="num">{{ "{:,}".format(stats.views or 0).replace(",", ".") }}</td></tr>

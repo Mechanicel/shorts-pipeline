@@ -1,11 +1,60 @@
 {% extends "base.html" %}{% import "_macros.html" as ui %}{% block title %}Videos{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Videos</h1><p class="sub">Sichtbarkeit zuletzt geprüft: {{ checked | dt if checked else "noch nie" }}</p></div>
+  <div><h1>Videos</h1><p class="sub">Abgleich mit YouTube zuletzt {{ checked | dt if checked else "noch nie" }}{% if ysync and ysync.error %} · nur von außen geprüft{% endif %}</p></div>
 </div>
 <nav class="tabs" aria-label="Filter">
   {% for key, label in tabs.items() %}<a href="/videos?tab={{ key }}" class="{{ 'active' if key == tab }}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}<span class="n">{{ counts[key] }}</span></a>{% endfor %}
 </nav>
+
+{% if tab == "geplant" %}
+<p class="muted">Termin je Video frei wählbar (Europe/Berlin). Vorschläge liegen im Fenster {{ plan.window_from }}–{{ plan.window_to }}, außerhalb gibt es eine Warnung. Hochgeladene private Videos werden per YouTube-API umgeplant, öffentliche nie</p>
+<div class="table-card"><table>
+  <thead><tr><th style="width:330px">Termin</th><th>Video</th><th style="width:56px">Stil</th><th style="width:120px">Status</th><th class="num" style="width:220px">Aktion</th></tr></thead>
+  <tbody>
+  {% for r in rows %}{% set t = r.topic %}
+  <tr>
+    <td data-label="Termin">{% if r.state in ("geplant", "freigegeben", "privat") %}{{ ui.schedule_form(t, "/videos?tab=geplant") }}{% if t.publish_at %}<span class="muted">{{ t.publish_at | rel }}</span>{% else %}<span class="muted">Reserve, ohne Termin</span>{% endif %}{% else %}<span style="font-variant-numeric:tabular-nums">{{ r.date_label }}</span>{% endif %}</td>
+    <td data-label="Video" class="title-cell"><a class="rowlink" href="/videos/{{ t.id }}">#{{ t.id }} {{ (t.script or {}).get("title", t.title) }}</a>
+      {% if r.extra.dup %}<br>{{ ui.badge("wartet", "ähnlich wie #" ~ (r.extra.dup | join(", #"))) }}{% endif %}</td>
+    <td data-label="Stil" class="inline">{{ ui.style(r.style) }}</td>
+    <td data-label="Status" class="inline">{{ ui.badge(r.state, "geplant, privat" if r.state == "geplant" else ("freigegeben, nicht hochgeladen" if r.state == "freigegeben" else r.state)) }}</td>
+    <td data-label="Aktion"><div class="actions">
+      {% if t.publish_at and r.state in ("geplant", "freigegeben") %}
+      <form method="post" action="/topics/{{ t.id }}/move"><input type="hidden" name="direction" value="up"><input type="hidden" name="next" value="/videos?tab=geplant"><button class="secondary small" title="Mit dem Termin davor tauschen" aria-label="Früher: mit dem Termin davor tauschen" {% if loop.first or running %}disabled{% endif %}>&uarr;</button></form>
+      <form method="post" action="/topics/{{ t.id }}/move"><input type="hidden" name="direction" value="down"><input type="hidden" name="next" value="/videos?tab=geplant"><button class="secondary small" title="Mit dem Termin danach tauschen" aria-label="Später: mit dem Termin danach tauschen" {% if not rows[loop.index] or not rows[loop.index].topic.publish_at or running %}disabled{% endif %}>&darr;</button></form>
+      {% endif %}
+      {{ ui.discard(t, "/videos?tab=geplant") }}</div></td>
+  </tr>
+  {% else %}<tr><td colspan="5" class="muted">Nichts geplant</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% if running %}<p class="muted" style="margin-top:8px">Während ein Job läuft, sind ↑/↓ gesperrt</p>{% endif %}
+
+{% elif tab == "themen" %}
+<div class="row" style="justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:12px">
+<p class="muted" style="margin:0;max-width:880px">Offene Themen aus den Quellen, sortiert nach dem Score der Vorauswahl (Zielgruppe 55+: 5 = Rente, Krankenkasse, Pflege, Steuern, Erbrecht, Verbraucherfallen; 1–2 = Social Media, EU-Design, Jugend). Ausgewählte werden als v4 erzeugt und kommen zur Freigabe</p>
+<form method="post" action="/actions/rescore-topics"><button class="secondary small" {% if running %}disabled{% endif %}>Neue Meldungen holen und neu bewerten</button></form>
+</div>
+<form method="post" action="/actions/create-topics">
+<div class="table-card"><table>
+  <thead><tr><th style="width:48px"><span class="sr-only">Auswahl</span></th><th class="num" style="width:72px">Score</th><th>Thema</th><th style="width:140px">Quelle vom</th></tr></thead>
+  <tbody>
+  {% for r in rows %}{% set t = r.topic %}
+  <tr>
+    <td data-label="Auswahl" class="inline"><label class="sr-only" for="topic_{{ t.id }}">#{{ t.id }} auswählen</label><input type="checkbox" id="topic_{{ t.id }}" name="topic_{{ t.id }}"></td>
+    <td data-label="Score" class="num inline">{{ r.score if r.score is not none else "–" }}</td>
+    <td data-label="Thema" class="title-cell"><a class="rowlink" href="/videos/{{ t.id }}">#{{ t.id }} {{ t.title }}</a>{% if r.style %} {{ ui.style(r.style) }}{% endif %}<br>
+      <span class="muted">{{ t.source_name }} · {{ r.reason }}</span></td>
+    <td data-label="Quelle vom" style="font-variant-numeric:tabular-nums">{{ r.date_label }}</td>
+  </tr>
+  {% else %}<tr><td colspan="4" class="muted">Keine offenen Themen</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% if rows %}<div style="margin-top:16px"><button {% if running %}disabled{% endif %}>Ausgewählte erzeugen</button> <span class="muted">Claude prüft den vollen Artikel und verwirft Themen ohne echte Änderung mit Datum</span></div>{% endif %}
+</form>
+
+{% else %}
 <div class="table-card"><table>
   <thead><tr><th style="width:190px">Datum</th><th>Titel</th><th style="width:56px">Stil</th><th style="width:120px">Status</th>
     <th class="num" style="width:96px">Aufrufe</th><th class="num" style="width:112px">Ø gesehen</th><th class="num" style="width:136px">Angesehen vs. weggewischt</th></tr></thead>
@@ -13,7 +62,8 @@
   {% for r in rows %}{% set t = r.topic %}
   <tr class="link" onclick="location.href='/videos/{{ t.id }}'">
     <td data-label="Datum" style="font-variant-numeric:tabular-nums;white-space:nowrap">{{ r.date_label }}</td>
-    <td data-label="Titel" class="title-cell"><a class="rowlink" href="/videos/{{ t.id }}">{{ (t.script or {}).get("title", t.title) }}</a></td>
+    <td data-label="Titel" class="title-cell"><a class="rowlink" href="/videos/{{ t.id }}">{{ (t.script or {}).get("title", t.title) }}</a>
+      {% if r.extra.dup %}<br>{{ ui.badge("wartet", "Duplikat? ähnlich wie #" ~ (r.extra.dup | join(", #"))) }}{% endif %}</td>
     <td data-label="Stil" class="inline">{{ ui.style(r.style) }}</td>
     <td data-label="Status" class="inline">{{ ui.badge(r.state) }}</td>
     <td data-label="Aufrufe" class="num inline">{{ "{:,}".format(r.views).replace(",", ".") if r.views is not none else "–" }}</td>
@@ -23,4 +73,5 @@
   {% else %}<tr><td colspan="7" class="muted">Keine Videos in diesem Reiter</td></tr>{% endfor %}
   </tbody>
 </table></div>
+{% endif %}
 {% endblock %}

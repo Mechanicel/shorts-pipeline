@@ -14,17 +14,48 @@
 <div class="section">
   <h2>Stil-Vergleich</h2>
   <div class="table-card"><table>
-    <thead><tr><th>Stil</th><th class="num">Videos</th><th class="num">Ø Aufrufe nach 72 h</th><th class="num">Ø gesehen</th><th class="num">Ø angesehen vs. weggewischt</th><th class="num">Ø Länge</th></tr></thead>
+    <thead><tr><th>Stil</th><th class="num">Videos</th><th class="num">Ø Aufrufe nach 72 h</th><th class="num">Ø gesehen</th><th class="num">Ø angesehen vs. weggewischt</th><th class="num">Ø Abos</th><th class="num">Ø Kommentare</th><th class="num">Ø Länge</th></tr></thead>
     <tbody>{% for r in styles %}<tr>
       <td data-label="Stil">{{ style_labels.get(r.style, r.style) }}</td>
       <td class="num" data-label="Videos">{{ r.videos }}</td>
       <td class="num" data-label="Ø Aufrufe nach 72 h">{% if r.avg_72h is not none %}{{ "{:,.0f}".format(r.avg_72h).replace(",", ".") }} <span class="muted">({{ r.with_72h }})</span>{% else %}–{% endif %}</td>
       <td class="num" data-label="Ø gesehen">{{ ("%.0f %%"|format(r.avg_pct)) if r.avg_pct is not none else "–" }}</td>
       <td class="num" data-label="Ø angesehen vs. weggewischt">{% if r.avg_rate is not none %}{{ "%.0f %%"|format(r.avg_rate) }} <span class="muted">({{ r.with_rate }})</span>{% else %}–{% endif %}</td>
+      <td class="num" data-label="Ø Abos">{{ ("%.1f"|format(r.avg_subs))|replace(".", ",") if r.avg_subs is not none else "–" }}</td>
+      <td class="num" data-label="Ø Kommentare">{{ ("%.1f"|format(r.avg_comments))|replace(".", ",") if r.avg_comments is not none else "–" }}</td>
       <td class="num" data-label="Ø Länge">{{ ("%.1f s"|format(r.avg_len))|replace(".", ",") if r.avg_len is not none else "–" }}</td>
-    </tr>{% else %}<tr><td colspan="6" class="muted">Noch keine hochgeladenen Videos</td></tr>{% endfor %}</tbody>
+    </tr>{% else %}<tr><td colspan="8" class="muted">Noch keine hochgeladenen Videos</td></tr>{% endfor %}</tbody>
   </table></div>
   <p class="muted" style="margin-top:8px">In Klammern: Anzahl Videos, auf denen der Durchschnitt beruht</p>
+</div>
+
+{% macro group_table(rows, first) -%}
+  <div class="table-card"><table>
+    <thead><tr><th>{{ first }}</th><th class="num">Videos</th><th class="num">Ø angesehen vs. weggewischt</th><th class="num">Ø Abos</th><th class="num">Ø Kommentare</th><th class="num">Ø Aufrufe nach 72 h</th></tr></thead>
+    <tbody>{% for r in rows %}<tr>
+      <td data-label="{{ first }}">{{ r.variant }}</td>
+      <td class="num" data-label="Videos">{{ r.videos }}</td>
+      <td class="num" data-label="Ø angesehen vs. weggewischt">{% if r.avg_rate is not none %}{{ "%.0f %%"|format(r.avg_rate) }} <span class="muted">({{ r.with_rate }})</span>{% else %}–{% endif %}</td>
+      <td class="num" data-label="Ø Abos">{% if r.avg_subs is not none %}{{ ("%.1f"|format(r.avg_subs))|replace(".", ",") }} <span class="muted">({{ r.with_subs }})</span>{% else %}–{% endif %}</td>
+      <td class="num" data-label="Ø Kommentare">{{ ("%.1f"|format(r.avg_comments))|replace(".", ",") if r.avg_comments is not none else "–" }}</td>
+      <td class="num" data-label="Ø Aufrufe nach 72 h">{% if r.avg_72h is not none %}{{ "{:,.0f}".format(r.avg_72h).replace(",", ".") }} <span class="muted">({{ r.with_72h }})</span>{% else %}–{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+{%- endmacro %}
+
+<div class="section">
+  <h2>Countdown 2027 (v4.1)</h2>
+  {% if countdown %}
+  {{ group_table([dict(countdown.all, variant="Alle Folgen")] + countdown.variants + countdown.teaser, "Gruppe") }}
+  <p class="muted" style="margin-top:8px">Variante „Finde deine Zeile“ und der Teaser kommen später; bis dahin sind alle Folgen Merkliste ohne Teaser</p>
+  {% else %}<div class="card"><p class="muted" style="margin:0">Noch keine Folge öffentlich</p></div>{% endif %}
+</div>
+
+<div class="section">
+  <h2>Abo-Haken A/B (v4)</h2>
+  {% if cta|sum(attribute="videos") %}{{ group_table(cta, "Variante") }}
+  <p class="muted" style="margin-top:8px">Fair ist nur der Vergleich B gegen „A (B war möglich)“: dort gab es jeweils ein eingeplantes Folgevideo</p>
+  {% else %}<div class="card"><p class="muted" style="margin:0">Noch kein öffentliches v4-Video mit gespeicherter Variante</p></div>{% endif %}
 </div>
 
 <div class="section">

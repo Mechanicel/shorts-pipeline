@@ -151,19 +151,34 @@ def timeline(db: Database, channel: str, slots: list[str], now: datetime, n: int
 
 @dataclass
 class Attention:
-    kind: str                 # fehler | frist | vorrat | sperre
+    kind: str                 # fehler | frist | vorrat | sperre | stil
     text: str
     detail: str = ""
     topic_id: int | None = None
     title: str = ""
+    topic: Topic | None = None  # für Aktionen (Verwerfen-Dialog)
+
+
+def old_style_videos(db: Database, channel: str, kept: set[int]) -> list[Topic]:
+    """Videos im alten Stil v2 im Vorrat (noch nicht öffentlich) – Betreiber entscheidet: behalten/neu/verwerfen."""
+    out = []
+    for status in (Status.VIDEO, Status.WARTET, Status.FREIGEGEBEN, Status.HOCHGELADEN):
+        for t in db.by_status(status, channel):
+            if style_key(t) == "v2-hook-frame0" and t.id not in kept and t.yt_visibility not in ("öffentlich",
+                                                                                                 "gelöscht"):
+                out.append(t)
+    return out
 
 
 def needs_attention(failed: list[Topic], deadline_warnings: list[tuple[Topic, str]], stock_text: str | None,
-                    block_text: str | None) -> list[Attention]:
+                    block_text: str | None, old_style: list[Topic] | None = None) -> list[Attention]:
     out = []
+    for t in old_style or []:
+        out.append(Attention("stil", "Alter Stil v2 im Vorrat – behalten, neu als v4 erzeugen oder verwerfen",
+                             topic_id=t.id, title=(t.script or {}).get("title", t.title), topic=t))
     for t in failed:
         e = humanize_error(t.note)
-        out.append(Attention("fehler", e.text, e.detail, t.id, (t.script or {}).get("title", t.title)))
+        out.append(Attention("fehler", e.text, e.detail, t.id, (t.script or {}).get("title", t.title), t))
     for t, warning in deadline_warnings:
         out.append(Attention("frist", warning, topic_id=t.id, title=(t.script or {}).get("title", t.title)))
     if stock_text:
@@ -195,7 +210,7 @@ def views_last_days(db: Database, days: int = 7, today: datetime | None = None, 
 
 
 # ------------------------------------------------------------------ Videos
-TABS = {"geplant": "Geplant", "oeffentlich": "Veröffentlicht", "abgelehnt": "Abgelehnt/Verworfen",
+TABS = {"geplant": "Geplant", "themen": "Themen", "oeffentlich": "Veröffentlicht", "abgelehnt": "Abgelehnt/Verworfen",
         "geloescht": "Gelöscht"}
 
 
@@ -213,16 +228,20 @@ class VideoRow:
 
 
 def video_rows(db: Database, channel: str, tab: str, now: datetime, stats: dict[int, dict]) -> list[VideoRow]:
-    """Ein Reiter der Videos-Seite. Geplant aufsteigend nach Termin, alle anderen absteigend."""
+    """Ein Reiter der Videos-Seite. Geplant aufsteigend nach Termin (Reserve ohne Termin am Ende), sonst absteigend."""
     rows: list[VideoRow] = []
+    if tab == "themen":
+        return topic_rows(db, channel)
     if tab in ("geplant", "oeffentlich", "geloescht"):
         topics = db.by_status(Status.HOCHGELADEN, channel) + db.by_status(Status.PAKET, channel)
+        if tab == "geplant":  # freigegeben mit Termin (noch nicht hochgeladen) gehört in den Sendeplan
+            topics += [t for t in db.by_status(Status.FREIGEGEBEN, channel) if t.publish_at]
     else:
         topics = db.by_status(Status.ABGELEHNT, channel) + [
             t for t in db.by_status(Status.VERWORFEN, channel) if t.script_json]
     for t in topics:
         state = video_state(t, now)
-        if tab == "geplant" and state not in ("geplant", "Paket gesendet", "privat"):
+        if tab == "geplant" and state not in ("geplant", "Paket gesendet", "privat", "freigegeben"):
             continue
         if tab == "oeffentlich" and state != "öffentlich":
             continue
@@ -235,8 +254,8 @@ def video_rows(db: Database, channel: str, tab: str, now: datetime, stats: dict[
             sort = t.yt_published_at or t.publish_at or t.updated_at
             label = fmt_dt(sort)
         elif tab in ("geplant",):
-            sort = t.publish_at or t.updated_at
-            label = fmt_dt(sort)
+            sort = t.publish_at or "9999"  # Reserve (privat ohne Termin) ans Ende
+            label = fmt_dt(t.publish_at) if t.publish_at else "Reserve, ohne Termin"
         else:
             sort = t.updated_at
             label = fmt_dt(sort)
@@ -244,7 +263,48 @@ def video_rows(db: Database, channel: str, tab: str, now: datetime, stats: dict[
         rows.append(VideoRow(t, label, sort or "", state, STYLE_SHORT.get(style_key(t), "v1"),
                              st.get("views"), st.get("avg_view_pct"), t.yt_viewed_rate))
     rows.sort(key=lambda r: r.date_sort, reverse=(tab != "geplant"))
+    if tab in ("geplant", "oeffentlich"):
+        mark_duplicates(db, channel, rows)
     return rows
+
+
+def mark_duplicates(db: Database, channel: str, rows: list[VideoRow]) -> None:
+    """Gleiches Thema schon behandelt (öffentlich oder geplant)? → extra['dup'] = [IDs]. KI-frei (Inhaltswörter)."""
+    from ..triage import similar_scripts
+    pool = [(t.id, t.script or {}) for t in db.covered_topics(channel) if t.script_json]
+    for r in rows:
+        if r.topic.script_json:
+            others = [(i, sc) for i, sc in pool if i != r.topic.id]
+            r.extra["dup"] = similar_scripts(r.topic.script or {}, others)
+
+
+@dataclass
+class TopicRow:
+    topic: Topic
+    score: int | None
+    reason: str
+    date_label: str
+    style: str = ""
+    extra: dict = field(default_factory=dict)
+
+
+def topic_rows(db: Database, channel: str) -> list[TopicRow]:
+    """Offene Themen (Status neu) mit Vorauswahl-Score, höchste Priorität zuerst."""
+    out = []
+    for t in db.by_status(Status.NEU, channel):
+        triage = t.triage or ""
+        if triage and not triage.startswith("ok"):
+            continue
+        try:
+            score = int(t.triage_score) if t.triage_score else None
+        except ValueError:
+            score = None
+        out.append(TopicRow(t, score, triage[3:].strip() if triage.startswith("ok") else "noch nicht eingeschätzt",
+                            fmt_dt(t.published_at, False) if t.published_at else "ohne Datum",
+                            "v4.1" if t.style_pick == "v4.1" else ""))
+    out.sort(key=lambda r: r.topic.published_at or "", reverse=True)  # innerhalb gleicher Priorität neueste zuerst
+    out.sort(key=lambda r: -(r.score or 0))
+    return out
 
 
 def tab_counts(db: Database, channel: str, now: datetime) -> dict[str, int]:

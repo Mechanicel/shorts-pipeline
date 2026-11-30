@@ -18,7 +18,7 @@ from fastapi.templating import Jinja2Templates
 from .. import actions, styles
 from ..config import ChannelConfig, Settings, load_channels, load_settings
 from ..costs import format_cost
-from ..analytics import latest_stats, style_comparison
+from ..analytics import countdown_summary, cta_comparison, group_summary, latest_stats, style_comparison
 from ..deadline import choose_slot, deadline_of
 from ..render import probe_duration
 from ..db import Database, Status
@@ -30,8 +30,9 @@ from ..upload import (BERLIN, STUDIO_URL, parse_publish_at, quota_reset,
 from ..ytsync import last_sync, studio_marked
 from . import auth
 from .jobs import JobRunner, args_label, tail
-from .schedule import DAY_LABELS, DAYS, Scheduler, load_schedule, save_schedule
+from .schedule import DAY_LABELS, DAYS, Scheduler, load_schedule, outside_window, save_schedule
 from .views import (STYLE_COLORS, STYLE_LONG, STYLE_SHORT, TABS, fmt_dt, fmt_rel, humanize_error, needs_attention,
+                    old_style_videos,
                     parse_iso, parse_rate, scatter_svg, style_key, tab_counts, timeline, video_rows, video_state,
                     views_last_days)
 from markupsafe import Markup
@@ -70,7 +71,9 @@ def job_label(args_json: str) -> str:
             return "Recherche · Muster auswerten"
         n = a[a.index("--terms") + 1] if "--terms" in a else "alle"
         return f"Recherche ({n} Suchbegriffe)"
-    return {"check-public": "Abgleich mit YouTube", "sync": "Abgleich mit YouTube"}.get(kind, " ".join(a))
+    return {"check-public": "Abgleich mit YouTube", "sync": "Abgleich mit YouTube",
+            "topics": "Themen bewerten", "reschedule": "Termin ändern", "swap": "Termine tauschen",
+            "discard": "Verwerfen"}.get(kind, " ".join(a))
 
 
 def duration(job: dict) -> str:
@@ -117,7 +120,20 @@ TEMPLATES.env.filters["day"] = lambda iso: fmt_dt(iso, False)
 TEMPLATES.env.filters["rel"] = fmt_rel
 TEMPLATES.env.filters["args_label"] = args_label
 TEMPLATES.env.filters["job_label"] = job_label
-TEMPLATES.env.globals.update(duration=duration, warning_badges=warning_badges, plural=plural_de)
+def _discard_plan(topic):
+    from ..planning import discard_plan
+    return discard_plan(topic)
+
+
+def _local_value(iso):
+    from ..planning import local_value
+    return local_value(iso)
+
+
+TEMPLATES.env.globals.update(duration=duration, warning_badges=warning_badges, plural=plural_de,
+                             discard_plan=_discard_plan, local_value=_local_value,
+                             discard_reasons={"passt_nicht": "Thema passt nicht", "duplikat": "Duplikat",
+                                              "schlecht": "schlecht", "": "ohne Grund"})
 
 
 def create_app(settings: Settings | None = None, start_scheduler: bool = True) -> FastAPI:
@@ -202,8 +218,11 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
         return target if target and target.startswith("/") and not target.startswith("//") else default
 
     def back(msg: str = "", err: str = "", to: str = "/") -> RedirectResponse:
-        q = f"?msg={quote(msg)}" if msg else (f"?err={quote(err)}" if err else "")
-        return RedirectResponse(to + q, status_code=303)
+        """Rücksprung mit Meldung; hängt an vorhandene Parameter an und lässt einen #Anker am Ende."""
+        path, _, anchor = to.partition("#")
+        q = f"msg={quote(msg)}" if msg else (f"err={quote(err)}" if err else "")
+        url = path + (("&" if "?" in path else "?") + q if q else "") + (f"#{anchor}" if anchor else "")
+        return RedirectResponse(url, status_code=303)
 
     def login_response(d: Database) -> RedirectResponse:
         r = RedirectResponse("/", status_code=303)
@@ -289,8 +308,10 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
             if (dl := deadline_of(t.script, now.date())) and dl.latest_publish_day < now.astimezone(BERLIN).date():
                 deadline_warnings.append((t, f"{dl.kind} {dl.day:%d.%m.} – zum Veröffentlichen fast zu spät"))
         block = upload_status(s, d, now)["block"]
+        kept = set(d.get_setting(f"style_kept_{channel.key}") or [])
         attention = needs_attention(d.by_status(Status.FEHLER, channel.key), deadline_warnings,
-                                    stock_warning(stock), block["text"] if block else None)
+                                    stock_warning(stock), block["text"] if block else None,
+                                    old_style_videos(d, channel.key, kept))
         return page(request, "heute.html", msg=msg, err=err, attention=attention, stock=stock,
                     waiting_n=len(ctx["waiting"]), views7=views_last_days(d, 7, channel=channel.key),
                     cost_month=d.costs_since(month_start, channel.key), style_choices=style_choices(),
@@ -324,7 +345,8 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
         checked = max((t.yt_checked_at for t in d.by_status(Status.HOCHGELADEN, channel.key) if t.yt_checked_at),
                       default=None)
         return page(request, "videos.html", msg=msg, err=err, rows=rows, tab=tab, tabs=TABS,
-                    counts=tab_counts(d, channel.key, now), checked=checked)
+                    counts=tab_counts(d, channel.key, now), checked=checked, ysync=last_sync(d, channel.key),
+                    plan=load_schedule(d, channel)["plan"])
 
     @app.get("/videos/{topic_id}")
     def video_detail(request: Request, topic_id: int, msg: str = "", err: str = ""):
@@ -359,9 +381,12 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
             row["avg_pct"] = sum(pct) / len(pct) if pct else None
             row["avg_rate"] = sum(rate) / len(rate) if rate else None
             row["with_rate"] = len(rate)
+            g = group_summary([r.topic for r in mine], stats)
+            row["avg_subs"], row["with_subs"], row["avg_comments"] = g["avg_subs"], g["with_subs"], g["avg_comments"]
         points = [(parse_iso(r.topic.yt_published_at or r.topic.publish_at), float(r.viewed_rate), r.style,
                    (r.topic.script or {}).get("title", r.topic.title)) for r in public if r.viewed_rate]
         return page(request, "statistik.html", msg=msg, err=err, styles=styles, style_labels=STYLE_LONG,
+                    cta=cta_comparison(d, channel.key, stats), countdown=countdown_summary(d, channel.key, stats),
                     chart=Markup(scatter_svg([p for p in points if p[0]])), style_colors=STYLE_COLORS,
                     missing=[r for r in public if not r.viewed_rate], n_points=len(points))
 
@@ -464,14 +489,29 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
         return start("upload", args, "Upload", to="/freigabe")
 
     @app.post("/actions/upload-one")
-    def upload_one(topic_id: int = Form(...), slot: str = Form("next")):
-        args = ["upload", "--channel", db().get(topic_id).channel, "--only", str(topic_id)]
+    def upload_one(topic_id: int = Form(...), slot: str = Form("next"), at: str = Form("")):
+        from ..planning import check_target, parse_local, to_iso
+        d, now = db(), datetime.now(timezone.utc)
+        t = d.get(topic_id)
+        args = ["upload", "--channel", t.channel, "--only", str(topic_id)]
+        hint = ""
         if slot == "sofort":
             args += ["--sofort", "--mode", "api"]
-        elif slot != "next":  # konkreter Termin aus dem Dropdown (UTC-ISO)
+        elif at:  # Datum + Uhrzeit aus dem Picker (Berliner Zeit)
+            try:
+                when = parse_local(at)
+            except ValueError:
+                return back(err=f"#{topic_id}: Datum und Uhrzeit angeben", to="/freigabe")
+            if to_iso(when) != t.publish_at:  # unveränderter Vorschlag/fester Termin → nichts prüfen
+                check = check_target(d, t, when, load_schedule(d, channels[t.channel])["plan"], now)
+                if not check.ok:
+                    return back(err=f"#{topic_id}: " + "; ".join(check.errors), to="/freigabe")
+                hint = (" · Hinweis: " + "; ".join(check.warnings)) if check.warnings else ""
+            args += ["--publish-at", when.astimezone(BERLIN).strftime("%Y-%m-%d %H:%M"), "--mode", "api"]
+        elif slot != "next":  # konkreter Termin (UTC-ISO), alte Formulare
             local = datetime.fromisoformat(slot.replace("Z", "+00:00")).astimezone(BERLIN)
             args += ["--publish-at", local.strftime("%Y-%m-%d %H:%M"), "--mode", "api"]
-        return start("upload", args, f"Upload von #{topic_id}", to="/freigabe")
+        return start("upload", args, f"Upload von #{topic_id}{hint}", to="/freigabe")
 
     @app.post("/topics/{topic_id}/viewed-rate")
     def topic_viewed_rate(topic_id: int, rate: str = Form(""), next: str = Form("")):
@@ -496,6 +536,93 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
     @app.post("/actions/check-public")
     def check_public(request: Request):
         return start("check-public", ["check-public", "--channel", current(request).key], "Abgleich mit YouTube")
+
+    # ------------------------------------------------------------------ Planung je Video, Verwerfen
+    @app.post("/topics/{topic_id}/schedule")
+    def topic_schedule(request: Request, topic_id: int, at: str = Form(...), next: str = Form("")):
+        from ..planning import apply_local, check_target, needs_api, parse_local
+        d, now = db(), datetime.now(timezone.utc)
+        to = safe_next(next, "/videos?tab=geplant")
+        t = d.get(topic_id)
+        try:
+            when = parse_local(at)
+        except ValueError:
+            return back(err=f"#{topic_id}: Datum und Uhrzeit angeben", to=to)
+        check = check_target(d, t, when, load_schedule(d, channels[t.channel])["plan"], now)
+        if not check.ok:
+            return back(err=f"#{topic_id}: " + "; ".join(check.errors), to=to)
+        hint = (" · Hinweis: " + "; ".join(check.warnings)) if check.warnings else ""
+        local = when.astimezone(BERLIN).strftime("%Y-%m-%d %H:%M")
+        if needs_api(t):
+            if (block := upload_status(s, d, now)["block"]):
+                return back(err=f"#{topic_id}: {block['text']} – Termin später ändern", to=to)
+            return start("reschedule", ["reschedule", "--channel", t.channel, str(topic_id), local],
+                         f"Neuer Termin für #{topic_id} ({fmt_dt(when.isoformat())}){hint}", to=to)
+        apply_local(d, t, when)
+        return back(msg=f"#{topic_id}: Termin {fmt_dt(when.isoformat())} gespeichert{hint}", to=to)
+
+    @app.post("/topics/{topic_id}/move")
+    def topic_move(topic_id: int, direction: str = Form(...), next: str = Form("")):
+        from ..planning import check_swap, needs_api, neighbour
+        from ..ytsync import swap
+        d, now = db(), datetime.now(timezone.utc)
+        to = safe_next(next, "/videos?tab=geplant")
+        t = d.get(topic_id)
+        other = neighbour(d, topic_id, "up" if direction == "up" else "down", now)
+        if other is None:
+            return back(err=f"#{topic_id}: kein Termin {'davor' if direction == 'up' else 'danach'}", to=to)
+        check = check_swap(d, t, other, load_schedule(d, channels[t.channel])["plan"], now)
+        if not check.ok:
+            return back(err="; ".join(check.errors), to=to)
+        if needs_api(t) or needs_api(other):
+            return start("swap", ["swap", str(t.id), str(other.id)], f"Tausch #{t.id} ↔ #{other.id}", to=to)
+        swap(d, None, t.id, other.id, now)
+        hint = (" · Hinweis: " + "; ".join(check.warnings)) if check.warnings else ""
+        return back(msg=f"#{t.id} und #{other.id} getauscht{hint}", to=to)
+
+    @app.post("/topics/{topic_id}/discard")
+    def topic_discard(topic_id: int, reason: str = Form(""), confirm_id: str = Form(""), next: str = Form("")):
+        from ..planning import discard, discard_plan
+        d = db()
+        to = safe_next(next, "/")
+        t = d.get(topic_id)
+        plan = discard_plan(t)
+        if not plan.allowed:
+            return back(err=f"#{topic_id}: {plan.reason}", to=to)
+        if plan.youtube_delete:
+            if confirm_id != t.youtube_id:
+                return back(err=f"#{topic_id}: Löschen auf YouTube nicht bestätigt", to=to)
+            return start("discard", ["discard", str(topic_id), "--reason", reason, "--confirm-id", confirm_id],
+                         f"Verwerfen von #{topic_id} (inkl. Löschen auf YouTube)", to=to)
+        try:
+            t = discard(d, topic_id, reason)
+        except Exception as exc:
+            return back(err=f"#{topic_id}: {exc}", to=to)
+        actions.retire_review_message(s, t.telegram_message_id, f"#{topic_id} verworfen (über Webinterface).")
+        return back(msg=f"#{topic_id} verworfen, Termin frei, Thema gesperrt", to=to)
+
+    @app.post("/topics/{topic_id}/keep-style")
+    def topic_keep_style(request: Request, topic_id: int, next: str = Form("")):
+        d = db()
+        key = f"style_kept_{current(request).key}"
+        d.set_setting(key, sorted(set(d.get_setting(key) or []) | {topic_id}))
+        return back(msg=f"#{topic_id} bleibt im alten Stil", to=safe_next(next, "/"))
+
+    @app.post("/actions/rescore-topics")
+    def rescore_topics(request: Request):
+        return start("topics", ["topics", "--channel", current(request).key, "--collect"],
+                     "Neubewertung der Themen (55+)", to="/videos?tab=themen")
+
+    @app.post("/actions/create-topics")
+    async def create_topics(request: Request):
+        form = await request.form()
+        ids = [k[6:] for k in form.keys() if k.startswith("topic_") and k[6:].isdigit()]
+        if not ids:
+            return back(err="Keine Themen ausgewählt", to="/videos?tab=themen")
+        channel = current(request)
+        return start("pipeline", ["pipeline", "--channel", channel.key, "--ids", ",".join(ids), "--limit",
+                                  str(len(ids))], f"Erstellung aus {plural_de(len(ids), 'Thema', 'Themen')}",
+                     to="/videos?tab=themen")
 
     @app.post("/topics/{topic_id}/{action}")
     def topic_action(topic_id: int, action: str, next: str = Form(""), style: str = Form("auto")):
@@ -539,15 +666,17 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
         balance = ""
         if sched["pipeline"]["enabled"] and per_week > slots_week:
             balance = (f"Es entstehen bis zu {per_week} Videos pro Woche, aber es gibt nur "
-                       f"{plural_de(slots_week, 'Termin', 'Termine')} – "
-                       "freigegebene Videos stauen sich. Mehr Termine anlegen oder weniger Videos pro Lauf.")
+                       f"{plural_de(slots_week, 'Veröffentlichungstag', 'Veröffentlichungstage')} – "
+                       "freigegebene Videos stauen sich. Mehr Tage wählen oder weniger Videos pro Lauf.")
         elif sched["pipeline"]["enabled"] and per_week < slots_week:
             balance = (f"Nur bis zu {plural_de(per_week, 'Video', 'Videos')} pro Woche für "
-                       f"{plural_de(slots_week, 'Termin', 'Termine')} – einige Termine bleiben leer.")
-        rows = [(slot.split()[0].lower()[:3], slot.split()[1]) for slot in sched["publish_slots"]]
-        rows += [("", "")] * 3  # leere Zeilen zum Hinzufügen
+                       f"{plural_de(slots_week, 'Veröffentlichungstag', 'Veröffentlichungstage')} – einige Tage "
+                       "bleiben leer.")
+        plan_warn = ("Die Standard-Uhrzeit liegt außerhalb des Fensters – Vorschläge kommen trotzdem zu dieser Uhrzeit"
+                     if outside_window(sched["plan"]["time"], sched["plan"]) else "")
         return page(request, "einstellungen.html", msg=msg, err=err, sched=sched, days=DAYS, day_labels=DAY_LABELS,
-                    next_runs=schedulers[channel.key].next_runs(), preview=preview, balance=balance, slot_rows=rows,
+                    next_runs=schedulers[channel.key].next_runs(), preview=preview, balance=balance,
+                    plan_warn=plan_warn,
                     all_styles=[styles.get(k) for k in styles.auto_keys()], sources=load_sources(d, channel),
                     active_styles=active if active is not None else styles.active_keys(d, channel.key, s.style_mode),
                     reset_time=f"{quota_reset(now):%H:%M}")
@@ -627,14 +756,11 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
             "limit": int(form.get("pipeline_limit") or 0),
         }
         sched["upload"] = {"enabled": form.get("upload_enabled") == "on", "time": str(form.get("upload_time", ""))}
-        slots = []
-        for i in range(50):  # Zeilen "Wochentag + Uhrzeit"; leere Zeilen = entfernt
-            day, time_ = form.get(f"slot_day_{i}"), str(form.get(f"slot_time_{i}") or "").strip()
-            if day is None and not time_:
-                continue
-            if day and time_:
-                slots.append(f"{day.capitalize()} {time_}")
-        sched["publish_slots"] = sorted(set(slots), key=lambda x: (DAYS.index(x[:3].lower()), x[4:]))
+        if form.get("plan_sent"):  # Veröffentlichung: ein Video pro Tag zur Standard-Uhrzeit
+            sched["plan"] = {"time": str(form.get("plan_time", "")).strip(),
+                             "window_from": str(form.get("plan_from", "")).strip(),
+                             "window_to": str(form.get("plan_to", "")).strip(),
+                             "days": [day for day in DAYS if form.get(f"plan_day_{day}") == "on"]}
         if form.get("styles_sent"):  # Abschnitt „Stile“ war im Formular (Checkboxen fehlen, wenn abgewählt)
             chosen = [k for k in styles.auto_keys() if form.get(f"style_{k}") == "on"]
         else:

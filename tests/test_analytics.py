@@ -29,7 +29,7 @@ def test_statistiken_und_72h() -> None:
         calls.append(p)
         if p["dimensions"] == "video":
             assert sorted(p["filters"][7:].split(",")) == ["AAA", "BBB"]
-            return {"rows": [["AAA", 500, 120, 9.5, 88.0, 3, 1, 2], ["BBB", 40, 10, 20.0, 70.0, 0, 0, 0]]}
+            return {"rows": [["AAA", 500, 120, 9.5, 88.0, 3, 1, 2, 4], ["BBB", 40, 10, 20.0, 70.0, 0, 0, 0, 0]]}
         assert p["filters"] == "video==AAA" and p["startDate"] == "2026-11-20" and p["endDate"] == "2026-11-22"
         return {"rows": [["2026-11-20", 300], ["2026-11-22", 50]]}  # Tag ohne Aufrufe fehlt
 
@@ -38,6 +38,7 @@ def test_statistiken_und_72h() -> None:
     assert db.get(a).yt_views_72h == "350" and db.get(b).yt_views_72h is None  # B ist erst 1 Tag alt
     stats = latest_stats(db)
     assert stats[a]["views"] == 500 and stats[a]["avg_view_pct"] == 88.0 and stats[b]["engaged_views"] == 10
+    assert stats[a]["subs_gained"] == 4                                    # Abos je Video (seit 30.11.2026)
     fetch_stats(db, "de", query, today=date(2026, 11, 25))
     assert sum(1 for c in calls if c["dimensions"] == "day") == 1  # 72-h-Wert wird nur einmal geholt
 

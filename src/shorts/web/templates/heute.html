@@ -34,13 +34,18 @@
   {% if attention %}
   <div class="table-card"><table class="compact">
     <tbody>{% for a in attention %}<tr>
-      <td style="width:120px" data-label="Art">{% if a.kind == "fehler" %}{{ ui.badge("Fehler") }}{% elif a.kind == "frist" %}{{ ui.badge("Frist") }}{% elif a.kind == "vorrat" %}{{ ui.badge("wartet", "Vorrat") }}{% else %}{{ ui.badge("error", "YouTube") }}{% endif %}</td>
+      <td style="width:120px" data-label="Art">{% if a.kind == "fehler" %}{{ ui.badge("Fehler") }}{% elif a.kind == "frist" %}{{ ui.badge("Frist") }}{% elif a.kind == "vorrat" %}{{ ui.badge("wartet", "Vorrat") }}{% elif a.kind == "stil" %}{{ ui.badge("wartet", "Alter Stil") }}{% else %}{{ ui.badge("error", "YouTube") }}{% endif %}</td>
       <td data-label="Was">{% if a.topic_id %}<a class="rowlink" href="/videos/{{ a.topic_id }}">#{{ a.topic_id }} {{ a.title }}</a><br>{% endif %}
         <span>{{ a.text }}</span>
         {% if a.detail and a.detail != a.text %}<details><summary class="muted">Technisches Detail</summary><code>{{ a.detail }}</code></details>{% endif %}</td>
       <td class="num" data-label="Aktion">{% if a.kind == "fehler" %}<div class="row" style="justify-content:flex-end;flex-wrap:wrap">
           <form method="post" action="/topics/{{ a.topic_id }}/retry"><input type="hidden" name="next" value="/"><button class="secondary small">Erneut versuchen</button></form>
-          <form method="post" action="/topics/{{ a.topic_id }}/regenerate"><input type="hidden" name="next" value="/"><button class="secondary small">Neu erzeugen</button></form></div>
+          <form method="post" action="/topics/{{ a.topic_id }}/regenerate"><input type="hidden" name="next" value="/"><button class="secondary small">Neu erzeugen</button></form>
+          {{ ui.discard(a.topic, "/") }}</div>
+        {% elif a.kind == "stil" %}<div class="row" style="justify-content:flex-end;flex-wrap:wrap">
+          <form method="post" action="/topics/{{ a.topic_id }}/keep-style"><input type="hidden" name="next" value="/"><button class="secondary small">Behalten</button></form>
+          {% if a.topic.status != "hochgeladen" %}<form method="post" action="/topics/{{ a.topic_id }}/regenerate"><input type="hidden" name="next" value="/"><input type="hidden" name="style" value="v4"><button class="secondary small">Neu als v4</button></form>{% endif %}
+          {{ ui.discard(a.topic, "/") }}</div>
         {% elif a.kind == "frist" %}<a class="btn secondary small" href="/freigabe">Zur Freigabe</a>
         {% elif a.kind == "vorrat" %}<span class="muted">Videos erstellen und freigeben</span>{% endif %}</td>
     </tr>{% endfor %}</tbody>
@@ -49,8 +54,8 @@
 </div>
 
 <div class="section">
-  <h2>Nächste 7 Termine</h2>
-  {% if ysync %}<p class="muted" style="margin:-4px 0 12px">Abgleich mit YouTube {{ ysync.at | dt }}{% if ysync.error %} · nur von außen geprüft, Termine aus Studio fehlen ({{ ysync.error }}){% endif %}</p>{% endif %}
+  <h2>Nächste 7 Termine <a href="/videos?tab=geplant" class="muted" style="font-weight:400;margin-left:8px">Termine ändern</a>{% if ysync %}<span class="muted" style="font-weight:400"> · Abgleich mit YouTube {{ ysync.at | dt }}</span>{% endif %}</h2>
+  {% if ysync and ysync.error %}<p class="note">Nur von außen geprüft, Termine aus Studio fehlen ({{ ysync.error }})</p>{% endif %}
   <div class="table-card"><table class="compact">
     <thead><tr><th style="width:240px">Termin</th><th>Video</th><th style="width:64px">Stil</th><th style="width:120px">Status</th></tr></thead>
     <tbody>{% for r in rows %}<tr{% if r.is_next %} style="box-shadow:inset 4px 0 0 var(--marker)"{% endif %}>

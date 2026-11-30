@@ -234,7 +234,7 @@ class Pipeline:
                 self._fail(topic, "Skript", exc, report)
 
     def _covered(self, exclude: int | None = None) -> list[tuple[int, dict]]:
-        return [(t.id, t.script or {}) for t in self.db.covered_topics(self.ch.key) if t.id != exclude]
+        return [(t.id, t.script or {"title": t.title}) for t in self.db.covered_topics(self.ch.key) if t.id != exclude]
 
     def _script_one(self, topic: Topic, report: RunReport) -> bool:
         """Liefert True, wenn Claude aufgerufen wurde (kostenlose Verwerfungen zählen nicht gegen das Budget)."""

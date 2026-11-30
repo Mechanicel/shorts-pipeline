@@ -104,15 +104,23 @@ def test_zeitplan_validierung_und_speichern(env) -> None:
     settings, client = env
     _setup(client)
     r = client.post("/settings", data={"pipeline_enabled": "on", "day_tue": "on", "day_fri": "on",
-                                       "pipeline_time": "07:15", "pipeline_limit": "3",
-                                       "upload_time": "10:00", "slot_day_0": "tue", "slot_time_0": "18:00",
-                                       "slot_day_1": "fri", "slot_time_1": "18:00", "slot_day_2": "", "slot_time_2": ""})
+                                       "pipeline_time": "07:15", "pipeline_limit": "3", "upload_time": "10:00",
+                                       "plan_sent": "1", "plan_time": "18:00", "plan_from": "10:00",
+                                       "plan_to": "17:00", "plan_day_tue": "on", "plan_day_fri": "on"})
     assert "Zeitplan gespeichert" in r.text
     s = load_schedule(Database(settings.db_path), load_channels()["de"])
     assert s["pipeline"] == {"enabled": True, "days": ["tue", "fri"], "time": "07:15", "limit": 3}
     assert s["upload"]["enabled"] is False and s["publish_slots"] == ["Tue 18:00", "Fri 18:00"]
-    r = client.post("/settings", data={"pipeline_time": "25:00", "pipeline_limit": "3", "upload_time": "10:00"})
-    assert "Wochentag" in r.text and "HH:MM" in r.text and "Veröffentlichungstermin" in r.text
+    assert s["plan"]["window_from"] == "10:00"
+    assert "außerhalb des Fensters" in client.get("/einstellungen").text      # 18:00 > 17:00 → Hinweis, erlaubt
+    r = client.post("/settings", data={"pipeline_time": "25:00", "pipeline_limit": "3", "upload_time": "10:00",
+                                       "plan_sent": "1", "plan_time": "14:00", "plan_from": "17:00",
+                                       "plan_to": "10:00"})
+    assert "Wochentag" in r.text and "HH:MM" in r.text and "„von“ muss vor „bis“" not in r.text
+    r = client.post("/settings", data={"pipeline_time": "06:00", "pipeline_limit": "3", "upload_time": "10:00",
+                                       "day_sun": "on", "plan_sent": "1", "plan_time": "14:00",
+                                       "plan_from": "17:00", "plan_to": "10:00", "plan_day_mon": "on"})
+    assert "„von“ muss vor „bis“" in r.text
 
 
 def test_standard_zeitplan_ist_aus() -> None:
@@ -246,9 +254,10 @@ def test_einstellungen_warnt_bei_ungleichgewicht(env) -> None:
     _setup(client)
     r = client.post("/settings", data={"pipeline_enabled": "on", "day_mon": "on", "day_tue": "on",
                                        "pipeline_time": "06:00", "pipeline_limit": "5", "upload_time": "09:30",
-                                       "slot_day_0": "mon", "slot_time_0": "17:00"}, follow_redirects=True)
-    assert "10 Videos pro Woche" in r.text and "nur 1 Termin –" in r.text
-    assert "Nächste freie Termine" in r.text
+                                       "plan_sent": "1", "plan_time": "14:00", "plan_from": "10:00",
+                                       "plan_to": "17:00", "plan_day_mon": "on"}, follow_redirects=True)
+    assert "10 Videos pro Woche" in r.text and "nur 1 Veröffentlichungstag –" in r.text
+    assert "Nächste freie Tage" in r.text
 
 
 # ------------------------------------------------------------------ Recherche-Seite

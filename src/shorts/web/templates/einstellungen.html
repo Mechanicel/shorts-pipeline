@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Einstellungen{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Einstellungen</h1><p class="sub">Zeitplan für Erstellen und Hochladen, Stile, Veröffentlichungstermine, Passwort</p></div></div>
+<div class="page-head"><div><h1>Einstellungen</h1><p class="sub">Zeitplan für Erstellen und Hochladen, Stile, Veröffentlichung, Passwort</p></div></div>
 {% if balance %}<p class="flash warn">{{ balance }}</p>{% endif %}
 
 <form method="post" action="/einstellungen">
@@ -44,22 +44,20 @@
     </section>
 
     <section class="card" style="grid-column:1 / -1">
-      <h2>Veröffentlichungstermine</h2>
-      <p class="muted">Jedes freigegebene Video bekommt den nächsten freien Termin mit mindestens 2 Stunden Vorlauf, Videos mit Frist mindestens 3 Tage vorher. Zum Entfernen die Uhrzeit leeren</p>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 16px">
-      {% for day, t in slot_rows %}
-        <div class="row">
-          <label for="slot_day_{{ loop.index0 }}" class="sr-only">Wochentag</label>
-          <select name="slot_day_{{ loop.index0 }}" id="slot_day_{{ loop.index0 }}">
-            <option value="">–</option>
-            {% for d in days %}<option value="{{ d }}" {% if d == day %}selected{% endif %}>{{ day_labels[d] }}</option>{% endfor %}
-          </select>
-          <label for="slot_time_{{ loop.index0 }}" class="sr-only">Uhrzeit</label>
-          <input type="time" name="slot_time_{{ loop.index0 }}" id="slot_time_{{ loop.index0 }}" value="{{ t }}">
-        </div>
-      {% endfor %}
+      <h2>Veröffentlichung</h2>
+      <input type="hidden" name="plan_sent" value="1">
+      <p class="muted">Ein Video pro Tag. Neue Videos bekommen den nächsten freien Tag zur Standard-Uhrzeit (mindestens 2 Stunden Vorlauf, mit Frist mindestens 3 Tage vorher). Unter Videos → Geplant lässt sich jeder Termin einzeln ändern; außerhalb des Fensters gibt es eine Warnung</p>
+      <div class="row-12">
+        <label for="plan_time">Standard-Uhrzeit</label> <input type="time" id="plan_time" name="plan_time" value="{{ sched.plan.time }}" required>
+        <label for="plan_from">Fenster von</label> <input type="time" id="plan_from" name="plan_from" value="{{ sched.plan.window_from }}" required>
+        <label for="plan_to">bis</label> <input type="time" id="plan_to" name="plan_to" value="{{ sched.plan.window_to }}" required>
+        <span class="muted">Europe/Berlin</span>
       </div>
-      {% if preview %}<p class="muted" style="margin:16px 0 0">Nächste freie Termine: {% for p in preview %}{{ p | dt }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+      <fieldset style="border:0;padding:0;margin:16px 0 0"><legend class="muted" style="margin-bottom:8px">An diesen Tagen</legend>
+        <div class="row-12">{% for d in days %}<label><input type="checkbox" name="plan_day_{{ d }}" {% if d in sched.plan.days %}checked{% endif %}> {{ day_labels[d] }}</label>{% endfor %}</div>
+      </fieldset>
+      {% if plan_warn %}<p class="note" style="margin:12px 0 0">{{ plan_warn }}</p>{% endif %}
+      {% if preview %}<p class="muted" style="margin:16px 0 0">Nächste freie Tage: {% for p in preview %}{{ p | dt }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
     </section>
   </div>
   <div style="margin-top:16px"><button>Speichern</button></div>

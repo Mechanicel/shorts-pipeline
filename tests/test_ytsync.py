@@ -185,7 +185,7 @@ def test_oeffentlich_mit_altem_termin_belegt_keinen_slot_und_fehlt_in_timeline()
     assert all(r.state != "öffentlich" for r in rows)
     assert rows[0].slot == "2026-12-01T16:00:00Z" and rows[0].topic is None      # Di 17:00 ist frei
     assert rows[1].slot == "2026-12-02T13:00:00Z" and rows[1].topic.id == planned
-    assert rows[2].slot == "2026-12-02T16:00:00Z" and rows[2].topic is None      # Mi 17:00 weiter frei
+    assert rows[2].slot == "2026-12-03T16:00:00Z" and rows[2].topic is None      # Mi belegt (1 Video/Tag) → Do
     assert len(rows) == 7
 
 

@@ -321,7 +321,7 @@ def cmd_import_script(args, settings) -> int:
             else script_json_v4(merk))
     items = data["items"]
     warnings = unverified_items(items, topic.source_text or "") + status_warnings(items, data.get("headline", ""))
-    covered = [(t.id, t.script or {}) for t in db.covered_topics(topic.channel) if t.id != topic.id]
+    covered = [(t.id, t.script or {"title": t.title}) for t in db.covered_topics(topic.channel) if t.id != topic.id]
     if similar := similar_scripts(data, covered):
         titles = dict(covered)
         warnings.append("Ähnliches Thema schon vorhanden: " + " | ".join(f"#{i} {titles[i].get('title', '')}"
@@ -370,6 +370,80 @@ def cmd_render(args, settings) -> int:
         notify(settings, f"🎬 [{channel.key}] {len(done)} Videos gerendert ({', '.join(f'#{i}' for i in done)}) – "
                          "kommen gleich zur Freigabe.")
     return 0 if done or not ids else 1
+
+
+def cmd_swap(args, settings) -> int:
+    """Termine zweier geplanter Videos tauschen (Webinterface ↑/↓); hochgeladene per API, danach Gegenprobe."""
+    from datetime import datetime, timezone
+
+    from .planning import check_swap
+    from .result import OK, report
+    from .web.schedule import load_schedule
+    from .web.views import fmt_dt
+    from .ytsync import manage_client, swap, sync_channel, verify_publish_at
+
+    db = _db(settings, False)
+    a, b = db.get(args.a), db.get(args.b)
+    channel = get_channel(a.channel)
+    now = datetime.now(timezone.utc)
+    yt = manage_client(channel) if (a.youtube_id or b.youtube_id) else None
+    if yt:
+        sync_channel(db, channel, client=yt)  # Stand von YouTube zuerst
+        a, b = db.get(args.a), db.get(args.b)
+    check = check_swap(db, a, b, load_schedule(db, channel)["plan"], now)
+    if not check.ok:
+        raise ValueError("; ".join(check.errors))
+    new_a, new_b = swap(db, yt, a.id, b.id, now)
+    for t, new in ((a, new_a), (b, new_b)):
+        if yt and t.youtube_id and t.status == Status.HOCHGELADEN and verify_publish_at(yt, t.youtube_id, new) != new:
+            raise RuntimeError(f"Gegenprobe #{t.id}: YouTube meldet nicht {new}")
+    for w in check.warnings:
+        print("Hinweis:", w)
+    report(OK, f"Getauscht: #{a.id} → {fmt_dt(new_a)}, #{b.id} → {fmt_dt(new_b)}")
+    return 0
+
+
+def cmd_discard(args, settings) -> int:
+    """Thema/Video verwerfen (Status verworfen, Termin frei, Thema gesperrt). Privat auf YouTube nur mit
+    --confirm-id <YouTube-ID> (Bestätigung aus dem Webinterface), öffentlich nie."""
+    from .planning import discard, discard_plan
+    from .result import OK, report
+    from .ytsync import manage_client
+
+    db = _db(settings, False)
+    t = db.get(args.topic_id)
+    plan = discard_plan(t)
+    yt = manage_client(get_channel(t.channel)) if plan.youtube_delete else None
+    t = discard(db, t.id, args.reason, youtube=yt, confirmed_id=args.confirm_id)
+    from .actions import retire_review_message
+    retire_review_message(settings, t.telegram_message_id, f"#{t.id} verworfen (über Webinterface).")
+    report(OK, f"#{t.id} verworfen" + (" und auf YouTube gelöscht" if plan.youtube_delete else ""))
+    return 0
+
+
+@_locked
+def cmd_topics(args, settings) -> int:
+    """Themenliste: offene Themen mit der aktuellen Vorauswahl (Zielgruppe 55+, Dubletten 60 Tage) neu bewerten –
+    nur Haiku (Titel + Anriss), nichts wird erzeugt. Danach im Web unter Videos → Themen auswählen."""
+    from .pipeline import Pipeline, RunReport
+    from .result import OK, report
+    from .web.views import topic_rows
+
+    db, channel = _db(settings, False), get_channel(args.channel)
+    pipe = Pipeline(settings, channel, db)
+    run = RunReport(eur_per_usd=settings.eur_per_usd)
+    if args.collect:
+        pipe.step_collect(run)
+    pipe.screen(run, rescreen=True)
+    rows = topic_rows(db, channel.key)
+    for r in rows[:args.show]:
+        print(f"{r.score if r.score is not None else '-':>2}  #{r.topic.id:<5} {r.topic.title[:70]}  – {r.reason}")
+    from collections import Counter
+    why = ", ".join(f"{n}× {k}" for k, n in Counter(run.discard_reasons).items())
+    eur = f"{run.cost_usd * settings.eur_per_usd:.3f}".replace(".", ",")
+    report(OK, f"{len(rows)} offene Themen bewertet" + (f", {run.discarded} verworfen ({why})" if run.discarded else "")
+           + f" · ca. {eur} €")
+    return 0
 
 
 def cmd_sync(args, settings, db=None) -> int:
@@ -663,6 +737,16 @@ def main(argv: list[str] | None = None) -> int:
                     help="alle Videos dieses Laufs sofort öffentlich hochladen (ohne Termin)")
     sp = add("check-public", cmd_check_public, "YouTube-Abgleich + Vorrat + Analytics (täglich)")
     sp.add_argument("--id", action="append", default=[], help="zusätzliche YouTube-Video-ID")
+    sp = add("topics", cmd_topics, "offene Themen neu bewerten (Vorauswahl 55+), nichts erzeugen")
+    sp.add_argument("--collect", action="store_true", help="vorher neue Meldungen aus den Quellen holen")
+    sp.add_argument("--show", type=int, default=30, help="so viele Themen ausgeben")
+    sp = add("swap", cmd_swap, "Termine zweier geplanter Videos tauschen", channel=False)
+    sp.add_argument("a", type=int)
+    sp.add_argument("b", type=int)
+    sp = add("discard", cmd_discard, "Thema/Video verwerfen (privat auf YouTube nur mit --confirm-id)", channel=False)
+    sp.add_argument("topic_id", type=int)
+    sp.add_argument("--reason", default="", help="passt_nicht | duplikat | schlecht")
+    sp.add_argument("--confirm-id", default="", help="YouTube-ID als Bestätigung fürs Löschen")
     sp = add("import-script", cmd_import_script, "extern geschriebenes Skript (JSON) prüfen und übernehmen",
              channel=False)
     sp.add_argument("topic_id", type=int)

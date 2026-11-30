@@ -35,12 +35,14 @@ class Status(StrEnum):
 ALLOWED: dict[Status, set[Status]] = {
     Status.NEU: {Status.SKRIPT, Status.VERWORFEN, Status.FEHLER},
     Status.SKRIPT: {Status.VIDEO, Status.FEHLER},
-    Status.VIDEO: {Status.WARTET, Status.FREIGEGEBEN, Status.ABGELEHNT, Status.FEHLER},  # Web-Freigabe vor Telegram
-    Status.WARTET: {Status.FREIGEGEBEN, Status.ABGELEHNT},
-    Status.FREIGEGEBEN: {Status.HOCHGELADEN, Status.PAKET, Status.FEHLER, Status.WARTET},  # WARTET = zurücknehmen
+    # VERWORFEN zusätzlich per „Verwerfen“ (Betreiber, Webinterface): Vorrat, Fehler, geplante (private) Videos
+    Status.VIDEO: {Status.WARTET, Status.FREIGEGEBEN, Status.ABGELEHNT, Status.FEHLER, Status.VERWORFEN},
+    Status.WARTET: {Status.FREIGEGEBEN, Status.ABGELEHNT, Status.VERWORFEN},
+    Status.FREIGEGEBEN: {Status.HOCHGELADEN, Status.PAKET, Status.FEHLER, Status.WARTET,  # WARTET = zurücknehmen
+                         Status.VERWORFEN},
     Status.PAKET: {Status.HOCHGELADEN},
-    Status.FEHLER: {Status.NEU, Status.SKRIPT, Status.VIDEO, Status.FREIGEGEBEN},  # Retry
-    Status.HOCHGELADEN: set(),
+    Status.FEHLER: {Status.NEU, Status.SKRIPT, Status.VIDEO, Status.FREIGEGEBEN, Status.VERWORFEN},  # Retry
+    Status.HOCHGELADEN: {Status.VERWORFEN},  # nur privat/gelöscht (planning.discard_plan), nie öffentlich
     Status.ABGELEHNT: {Status.NEU},  # nur per CLI 'regenerate': neues Skript + Video
     Status.VERWORFEN: set(),
 }
@@ -415,14 +417,15 @@ class Database:
     COVERED_DAYS = 60  # kein Thema, das in den letzten 60 Tagen schon behandelt wurde (Auftrag 30.11.2026)
 
     def covered_topics(self, channel: str, days: int = COVERED_DAYS) -> list[Topic]:
-        """Themen mit fertigem Skript der letzten N Tage (nach Anlage des Themas, für die Dubletten-Prüfung);
-        gelöschte zählen nicht."""
+        """Themen der letzten N Tage (nach Anlage), die als behandelt gelten (Dubletten-Prüfung): mit fertigem
+        Skript und nicht gelöscht – plus vom Betreiber verworfene Themen (gesperrt, auch ohne Skript)."""
         since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
         marks = ",".join("?" * len(self.COVERED))
         rows = self._conn.execute(
-            f"SELECT * FROM topics WHERE channel=? AND status IN ({marks}) AND script_json IS NOT NULL "
-            "AND COALESCE(yt_visibility,'') != 'gelöscht' AND created_at >= ? ORDER BY id",
-            (channel, *self.COVERED, since))
+            f"SELECT * FROM topics WHERE channel=? AND created_at >= ? AND ("
+            f"(status IN ({marks}) AND script_json IS NOT NULL AND COALESCE(yt_visibility,'') != 'gelöscht') "
+            "OR (status='verworfen' AND note LIKE '%Verworfen (Betreiber)%')) ORDER BY id",
+            (channel, since, *self.COVERED))
         return [Topic.from_row(r) for r in rows]
 
     def recent_topics(self, statuses: list[Status], limit: int = 30, channel: str | None = None) -> list[Topic]:

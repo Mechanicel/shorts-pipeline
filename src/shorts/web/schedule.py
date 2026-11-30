@@ -21,12 +21,25 @@ SYNC_MINUTE = 7      # stündlicher YouTube-Abgleich (im Web-Prozess, ohne Eintr
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
+# Planung (seit 30.11.2026): ein Video pro Tag zur Standard-Uhrzeit, Termine je Video frei wählbar.
+# Vorschläge liegen im Fenster 10–17 Uhr; außerhalb wird gewarnt, aber erlaubt.
+DEFAULT_PLAN = {"time": "14:00", "window_from": "10:00", "window_to": "17:00", "days": list(DAYS)}
+
+
+def plan_slots(plan: dict[str, Any]) -> list[str]:
+    """Planung → Wochenslots im alten Format ('Mon 14:00'), damit Upload/Timeline unverändert bleiben."""
+    names = {"mon": "Mon", "tue": "Tue", "wed": "Wed", "thu": "Thu", "fri": "Fri", "sat": "Sat", "sun": "Sun"}
+    return [f"{names[d]} {plan['time']}" for d in DAYS if d in plan["days"]]
+
+
 def default_schedule(channel: ChannelConfig) -> dict[str, Any]:
     # Entspricht den bisherigen systemd-Timern, aber AUS, bis diese deaktiviert sind (sonst doppelte Läufe)
+    plan = dict(DEFAULT_PLAN, days=list(DEFAULT_PLAN["days"]))
     return {
         "pipeline": {"enabled": False, "days": ["sun"], "time": "06:00", "limit": channel.max_videos_per_run},
         "upload": {"enabled": False, "time": "09:30"},
-        "publish_slots": list(channel.publish_slots),
+        "plan": plan,
+        "publish_slots": plan_slots(plan),
     }
 
 
@@ -34,10 +47,15 @@ def load_schedule(db: Database, channel: ChannelConfig) -> dict[str, Any]:
     stored = db.get_setting(f"schedule_{channel.key}")
     sched = default_schedule(channel)
     if stored:
-        for k in ("pipeline", "upload"):
+        for k in ("pipeline", "upload", "plan"):
             sched[k].update(stored.get(k, {}))
-        sched["publish_slots"] = stored.get("publish_slots", sched["publish_slots"])
+    sched["publish_slots"] = plan_slots(sched["plan"])  # feste Wochenslots gibt es nicht mehr
     return sched
+
+
+def outside_window(local_hm: str, plan: dict[str, Any]) -> bool:
+    """'HH:MM' außerhalb des Planungsfensters?"""
+    return not plan["window_from"] <= local_hm <= plan["window_to"]
 
 
 def validate_schedule(s: dict[str, Any]) -> list[str]:
@@ -50,13 +68,21 @@ def validate_schedule(s: dict[str, Any]) -> list[str]:
             problems.append(f"{name}: Uhrzeit im Format HH:MM angeben.")
     if not 1 <= int(p["limit"]) <= 20:
         problems.append("Videos pro Lauf: 1–20.")
-    if not s["publish_slots"]:
-        problems.append("Mindestens ein Veröffentlichungstermin.")
+    plan = s["plan"]
+    for name, t in (("Standard-Uhrzeit", plan["time"]), ("Fenster von", plan["window_from"]),
+                    ("Fenster bis", plan["window_to"])):
+        if not _TIME.match(t or ""):
+            problems.append(f"Veröffentlichung: {name} im Format HH:MM angeben.")
+    if not plan["days"] or any(d not in DAYS for d in plan["days"]):
+        problems.append("Veröffentlichung: mindestens einen Wochentag wählen.")
+    if not problems and plan["window_from"] >= plan["window_to"]:
+        problems.append("Veröffentlichung: Fenster „von“ muss vor „bis“ liegen.")
+    s["publish_slots"] = plan_slots(plan)
     for slot in s["publish_slots"]:
         try:
             parse_slot(slot)
         except Exception:
-            problems.append(f"Termin '{slot}' ungültig (Format z. B. 'Mon 17:00').")
+            problems.append(f"Termin '{slot}' ungültig.")
     return problems
 
 

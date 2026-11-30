@@ -138,6 +138,9 @@
   .legend { display:flex; gap:16px; flex-wrap:wrap; font-size:13px; color:var(--text-2); }
   .legend i { display:inline-block; width:10px; height:10px; border-radius:5px; margin-right:6px; vertical-align:-1px; }
 
+  dialog.confirm { border:1px solid var(--line-strong); border-radius:var(--r-card); padding:20px; width:min(480px, calc(100% - 32px)); color:var(--text); }
+  dialog.confirm::backdrop { background:rgba(17,24,39,.4); }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:flex-end; }
   @media (max-width:900px) { .tiles { grid-template-columns:repeat(2,1fr); } }
   @media (max-width:720px) {
     .topbar-inner { padding:0 16px; gap:16px; height:auto; min-height:56px; flex-wrap:wrap; }

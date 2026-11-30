@@ -308,14 +308,15 @@ def countdown_mismatch(topic: Topic, publish_at: str | None) -> str | None:
 
 
 def reschedule(db: Database, youtube, topic_id: int, publish_at: str, now: datetime | None = None,
-               allow_countdown_mismatch: bool = False) -> str:
+               allow_countdown_mismatch: bool = False, skip_slot_check: bool = False) -> str:
     """Termin eines hochgeladenen, privaten Videos per API ändern; YouTube-Antwort → DB. Liefert den neuen Termin.
     Öffentliche Videos werden nie angefasst. Kosten: videos.list 1 + videos.update 50 Einheiten."""
     now = now or datetime.now(timezone.utc)
     topic = db.get(topic_id)
     if topic.status != Status.HOCHGELADEN or not topic.youtube_id:
         raise RescheduleError(f"#{topic_id} ist nicht hochgeladen")
-    check_new_slot(db, topic, publish_at, now)
+    if not skip_slot_check:  # beim Tauschen prüft planning.check_swap beide Termine vorher
+        check_new_slot(db, topic, publish_at, now)
     if (why := countdown_mismatch(topic, publish_at)) and not allow_countdown_mismatch:
         raise RescheduleError(f"#{topic_id}: {why} – hochgeladenes Video müsste neu gerendert und neu hochgeladen "
                               "werden. Nicht automatisch; bewusst mit --force verschieben oder neu erzeugen.")
@@ -407,3 +408,18 @@ def add_to_series_playlist(db: Database, youtube, channel: str, video_id: str, s
             log.warning("Playlist-Eintrag Versuch %d: %s %s – neuer Versuch", attempt, status, reason)
             sleep(5 * attempt)
     return playlist_id
+
+
+def swap(db: Database, youtube, a_id: int, b_id: int, now: datetime | None = None) -> tuple[str, str]:
+    """Termine zweier geplanter Videos tauschen (↑/↓). Hochgeladene per API, freigegebene nur in der DB.
+    Prüfungen vorher mit planning.check_swap. Liefert die neuen Termine (a, b)."""
+    from .planning import apply_local
+    now = now or datetime.now(timezone.utc)
+    a, b = db.get(a_id), db.get(b_id)
+    new_a, new_b = b.publish_at, a.publish_at
+    for t, new in ((a, new_a), (b, new_b)):
+        if t.status == Status.HOCHGELADEN and t.youtube_id:
+            reschedule(db, youtube, t.id, new, now=now, skip_slot_check=True)
+        else:
+            apply_local(db, t, _dt(new))
+    return new_a, new_b

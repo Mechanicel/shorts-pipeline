@@ -16,8 +16,8 @@ from .db import Database, Status
 log = logging.getLogger(__name__)
 
 ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
-METRICS = "views,engagedViews,averageViewDuration,averageViewPercentage,likes,comments,shares"
-FIELDS = ["views", "engaged_views", "avg_view_duration", "avg_view_pct", "likes", "comments", "shares"]
+METRICS = "views,engagedViews,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained"
+FIELDS = ["views", "engaged_views", "avg_view_duration", "avg_view_pct", "likes", "comments", "shares", "subs_gained"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS yt_stats (
@@ -53,6 +53,9 @@ def analytics_client(channel: ChannelConfig):
 
 def ensure_schema(db: Database) -> None:
     db._conn.executescript(SCHEMA)
+    cols = {r[1] for r in db._conn.execute("PRAGMA table_info(yt_stats)")}
+    if "subs_gained" not in cols:  # seit 30.11.2026: Abos je Video (Countdown-Serie, Abo-Haken A/B)
+        db._conn.execute("ALTER TABLE yt_stats ADD COLUMN subs_gained INTEGER")
 
 
 def _published(topic) -> datetime | None:
@@ -140,3 +143,46 @@ def style_comparison(db: Database, channel: str, duration_of: Callable[[str], fl
                     "avg_72h": sum(views) / len(views) if views else None,
                     "avg_len": sum(lengths) / len(lengths) if lengths else None})
     return out
+
+
+def _avg(values: list[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def group_summary(topics: list, stats: dict[int, dict]) -> dict:
+    """Kennzahlen einer Gruppe veröffentlichter Videos (Stil, Variante …): Mittelwerte nur über Videos mit Wert."""
+    rates = [float(t.yt_viewed_rate) for t in topics if t.yt_viewed_rate]
+    subs = [stats[t.id]["subs_gained"] for t in topics if t.id in stats and stats[t.id].get("subs_gained") is not None]
+    comments = [stats[t.id]["comments"] for t in topics if t.id in stats and stats[t.id].get("comments") is not None]
+    views = [int(t.yt_views_72h) for t in topics if t.yt_views_72h]
+    return {"videos": len(topics), "avg_rate": _avg(rates), "with_rate": len(rates), "avg_subs": _avg(subs),
+            "with_subs": len(subs), "avg_comments": _avg(comments), "avg_72h": _avg(views), "with_72h": len(views)}
+
+
+def cta_comparison(db: Database, channel: str, stats: dict[int, dict]) -> list[dict]:
+    """Abo-Haken A/B (v4): fairer Vergleich nur unter Videos, bei denen B möglich war; dazu „A ohne Folgevideo“."""
+    groups: dict[str, list] = {"B": [], "A (B war möglich)": [], "A (kein Folgevideo)": []}
+    for t in db.by_status(Status.HOCHGELADEN, channel):
+        if t.yt_visibility != "öffentlich" or not t.cta_variant or style_of(t) != "v4-infotafel":
+            continue
+        key = "B" if t.cta_variant == "B" else ("A (B war möglich)" if t.cta_b_possible == "1"
+                                                  else "A (kein Folgevideo)")
+        groups[key].append(t)
+    return [{"variant": k, **group_summary(v, stats)} for k, v in groups.items()]
+
+
+def countdown_summary(db: Database, channel: str, stats: dict[int, dict]) -> dict | None:
+    """Countdown-Serie (v4.1): Kennzahlen + Variante (Zeile/Merkliste) und Teaser ja/nein (noch nicht gebaut)."""
+    eps = [t for t in db.by_status(Status.HOCHGELADEN, channel)
+           if style_of(t) == "v4.1-countdown" and t.yt_visibility == "öffentlich"]
+    if not eps:
+        return None
+    variants: dict[str, list] = {}
+    for t in eps:
+        s = t.script or {}
+        variants.setdefault("Zeile" if s.get("variant") == "zeile" else "Merkliste", []).append(t)
+    teaser = {"mit Teaser": [t for t in eps if (t.script or {}).get("teaser")],
+              "ohne Teaser": [t for t in eps if not (t.script or {}).get("teaser")]}
+    return {"all": group_summary(eps, stats),
+            "variants": [{"variant": k, **group_summary(v, stats)} for k, v in sorted(variants.items())],
+            "teaser": [{"variant": k, **group_summary(v, stats)} for k, v in teaser.items() if v]}

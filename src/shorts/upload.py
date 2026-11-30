@@ -38,13 +38,20 @@ def to_utc_iso(dt: datetime) -> str:
 
 
 def next_free_slot(slots: list[str], taken: set[str], now: datetime, horizon_days: int = 28) -> str:
-    """Nächster freier Slot (UTC-ISO), mindestens MIN_LEAD in der Zukunft."""
+    """Nächster freier Slot (UTC-ISO), mindestens MIN_LEAD in der Zukunft.
+    Gibt es höchstens einen Slot je Wochentag (Planung „ein Video pro Tag“), gilt ein Tag als belegt, sobald an ihm
+    irgendein Video geplant ist – auch zu einer eigenen Uhrzeit (z. B. 11:30 statt 14:00)."""
     if not slots:
         raise ValueError("Keine publish_slots konfiguriert")
     parsed = [parse_slot(s) for s in slots]
+    per_day = len(parsed) == len({p[0] for p in parsed})
+    taken_days = {datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(BERLIN).date() for t in taken} \
+        if per_day else set()
     local_now = now.astimezone(BERLIN)
     for offset in range(horizon_days + 1):
         day = (local_now + timedelta(days=offset)).date()
+        if day in taken_days:
+            continue
         for wd, h, m in sorted(p for p in parsed if p[0] == day.weekday()):
             candidate = datetime(day.year, day.month, day.day, h, m, tzinfo=BERLIN)
             iso = to_utc_iso(candidate)

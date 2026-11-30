@@ -26,3 +26,35 @@
 {% macro when(iso) -%}{{ iso | dt }}{% set r = iso | rel %}{% if r %} <span class="muted">· {{ r }}</span>{% endif %}{%- endmacro %}
 
 {% macro icon(code, label="") -%}<span class="icon" aria-hidden="{{ 'false' if label else 'true' }}"{% if label %} aria-label="{{ label }}"{% endif %}>{{ code|safe }}</span>{%- endmacro %}
+
+{# Verwerfen mit Bestätigungsdialog. Privat auf YouTube: Titel + ID anzeigen, Löschen nur mit Haken. Öffentlich: nie #}
+{% macro discard(t, next="/", small=true) -%}
+  {% set dp = discard_plan(t) %}
+  {% if dp.allowed %}
+  <button type="button" class="danger{{ ' small' if small }}" onclick="this.nextElementSibling.showModal()">Verwerfen</button>
+  <dialog class="confirm" aria-labelledby="dlg{{ t.id }}">
+    <form method="post" action="/topics/{{ t.id }}/discard" class="fields">
+      <h2 id="dlg{{ t.id }}" style="margin:0">#{{ t.id }} verwerfen</h2>
+      <p style="margin:0">{{ (t.script or {}).get("title", t.title) }}</p>
+      <p class="muted" style="margin:0">Status „verworfen“, der Termin wird frei, das Thema gilt als behandelt und kommt nicht wieder. Nichts wird aus der Datenbank gelöscht</p>
+      {% if dp.youtube_delete %}
+      <p class="note" style="margin:0">Das private Video wird auf YouTube gelöscht: „{{ (t.script or {}).get("title", t.title) }}“ · ID <code>{{ t.youtube_id }}</code></p>
+      <label style="flex-direction:row;align-items:center;gap:8px;color:var(--text)"><input type="checkbox" name="confirm_id" value="{{ t.youtube_id }}" required> Ja, Video {{ t.youtube_id }} auf YouTube löschen</label>
+      {% endif %}
+      <label>Grund <select name="reason">{% for k, label in discard_reasons.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
+      <input type="hidden" name="next" value="{{ next }}">
+      <div class="row"><button class="danger">Verwerfen</button><button type="button" class="secondary" onclick="this.closest('dialog').close()">Abbrechen</button></div>
+    </form>
+  </dialog>
+  {% elif t.status == "hochgeladen" and t.yt_visibility == "öffentlich" %}<span class="muted" title="{{ dp.reason }}">öffentlich, nur in Studio</span>{% endif %}
+{%- endmacro %}
+
+{# Termin-Feld: Datum + Uhrzeit in Berliner Zeit #}
+{% macro schedule_form(t, next, label="Speichern") -%}
+  <form method="post" action="/topics/{{ t.id }}/schedule" class="row">
+    <label for="at{{ t.id }}" class="sr-only">Termin für #{{ t.id }}</label>
+    <input type="datetime-local" id="at{{ t.id }}" name="at" value="{{ local_value(t.publish_at) }}" required step="60" style="padding:4px 8px">
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="secondary small">{{ label }}</button>
+  </form>
+{%- endmacro %}

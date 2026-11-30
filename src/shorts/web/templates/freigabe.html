@@ -33,6 +33,7 @@
     <div class="row" style="margin-top:16px">
       <form method="post" action="/topics/{{ t.id }}/approve"><button class="ok">Freigeben</button></form>
       <form method="post" action="/topics/{{ t.id }}/reject"><button class="danger">Ablehnen</button></form>
+      {{ ui.discard(t, "/freigabe", small=false) }}
       <form method="post" action="/topics/{{ t.id }}/regenerate" class="row">
         <label for="style-{{ t.id }}" class="sr-only">Stil beim Neuerzeugen</label>
         <select name="style" id="style-{{ t.id }}">{% for key, label in style_choices.items() %}<option value="{{ key }}">{{ "Automatisch" if key == "auto" else label }}</option>{% endfor %}</select>
@@ -59,19 +60,19 @@
         {% if hint.warning %}<p class="note" style="margin:8px 0 0">{{ hint.warning }}</p>{% endif %}</td>
       <td data-label="Termin"><form method="post" action="/actions/upload-one" class="row">
         <input type="hidden" name="topic_id" value="{{ t.id }}">
-        <label for="slot{{ t.id }}" class="sr-only">Termin</label>
-        <select name="slot" id="slot{{ t.id }}">
-          <option value="next" {% if hint.slot %}selected{% endif %}>Nächster passender{% if hint.slot %} ({{ hint.slot | dt }}){% endif %}</option>
-          {% for slot in free_slots %}{% if slot != hint.slot %}<option value="{{ slot }}">{{ slot | dt }}</option>{% endif %}{% endfor %}
-          <option value="sofort" {% if not hint.slot %}selected{% endif %}>Sofort öffentlich</option>
-        </select>
-        <button {% if running %}disabled{% endif %}>Hochladen</button></form></td>
-      <td class="num" data-label=""><form method="post" action="/topics/{{ t.id }}/unapprove"><button class="secondary small">Freigabe zurücknehmen</button></form></td>
+        <label for="at{{ t.id }}" class="sr-only">Termin für #{{ t.id }}</label>
+        <input type="datetime-local" id="at{{ t.id }}" name="at" step="60" style="padding:4px 8px"
+               value="{{ local_value(t.publish_at or hint.slot) }}" {% if not (t.publish_at or hint.slot) %}placeholder="Termin"{% endif %}>
+        <button {% if running %}disabled{% endif %}>Hochladen</button>
+        <button name="slot" value="sofort" class="secondary small" {% if running %}disabled{% endif %}>Sofort öffentlich</button></form>
+        <span class="muted">{% if t.publish_at %}fester Termin{% if (t.script or {}).get("style") == "v4.1-countdown" %} der Countdown-Folge{% endif %}{% elif hint.slot %}Vorschlag: nächster freier Tag{% else %}kein freier Tag – Termin eintragen{% endif %} · Fenster {{ sched.plan.window_from }}–{{ sched.plan.window_to }}</span></td>
+      <td class="num" data-label=""><div class="actions"><form method="post" action="/topics/{{ t.id }}/unapprove"><button class="secondary small">Freigabe zurücknehmen</button></form>
+        {{ ui.discard(t, "/freigabe") }}</div></td>
     </tr>{% endfor %}</tbody>
   </table></div>
   {% if approved|length > 1 %}
   <form method="post" action="/actions/upload" style="margin-top:16px"><input type="hidden" name="when" value="termin">
-    <button {% if running %}disabled{% endif %}>Alle {{ approved|length }} mit den nächsten freien Terminen hochladen</button></form>
+    <button {% if running %}disabled{% endif %}>Alle {{ approved|length }} mit den nächsten freien Tagen hochladen</button></form>
   {% endif %}
   {% else %}<div class="card"><p class="muted" style="margin:0">Nichts freigegeben</p></div>{% endif %}
 </div>
