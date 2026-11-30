@@ -39,7 +39,9 @@ def test_vorrat() -> None:
     stock = planned_stock(times, NOW)
     assert (stock.videos, stock.days, stock.covered) == (2, 2, 2)
     assert "2 Videos geplant, 2 Tage am Stück abgedeckt, Lücke ab Fr 27.11." in stock_warning(stock)
-    assert stock_warning(planned_stock(times + ["2026-11-27T16:00:00Z"], NOW)) is None
+    assert stock_warning(planned_stock(times + ["2026-11-27T16:00:00Z"], NOW), min_days=3) is None
+    five = times + [f"2026-11-{d}T13:00:00Z" for d in (27, 28, 29)]
+    assert stock_warning(planned_stock(five, NOW)) is None and stock_warning(planned_stock(five[:-1], NOW))
     assert "leer" in stock_warning(planned_stock([], NOW))
     # Lücke mitten drin: 25. + 27. geplant → nur 1 Tag am Stück, Lücke ab 26.
     holey = planned_stock(["2026-11-25T16:00:00Z", "2026-11-27T16:00:00Z", "2026-11-28T10:00:00Z"], NOW)

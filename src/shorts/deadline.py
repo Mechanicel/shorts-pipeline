@@ -136,7 +136,10 @@ def planned_stock(publish_ats: list[str], now: datetime) -> Stock:
     return Stock(len(future), len(days), future[-1] if future else None, covered, day)
 
 
-def stock_warning(stock: Stock, min_days: int = 3) -> str | None:
+MIN_STOCK_DAYS = 5  # Countdown-Serie: mindestens 5 Tage Vorrat (Auftrag 30.11.2026)
+
+
+def stock_warning(stock: Stock, min_days: int = MIN_STOCK_DAYS) -> str | None:
     if stock.covered >= min_days:
         return None
     if not stock.last:
