@@ -147,7 +147,7 @@ class HaikuTriage:
             model=self._model,
             max_tokens=6000,
             system=self._system,
-            messages=[{"role": "user", "content": f"COVERED (already on the channel, last 30 days):\n{covered}"
+            messages=[{"role": "user", "content": f"COVERED (already on the channel, last 60 days):\n{covered}"
                                                   f"\n\nITEMS:\n\n{listing}"}],
             output_format=TriageBatch,
             output_config={"effort": "low"},

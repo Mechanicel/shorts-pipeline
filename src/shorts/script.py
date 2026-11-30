@@ -104,7 +104,7 @@ label "für neue Smart-Geräte") or leave key_facts with the single date-free nu
 
 USER_TEMPLATE = """\
 TODAY: {today}
-ALREADY COVERED ON THE CHANNEL (last 30 days):
+ALREADY COVERED ON THE CHANNEL (last 60 days):
 {covered}
 
 SOURCE ({source_name}, published {source_date}): {url}

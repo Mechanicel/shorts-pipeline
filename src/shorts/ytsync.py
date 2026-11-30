@@ -174,7 +174,7 @@ def apply_state(db: Database, topic: Topic, st: YtState, now: datetime) -> tuple
         if studio:
             fields["yt_publish_prev"] = topic.publish_at
             fields["yt_publish_changed_at"] = now_iso
-    db.update_fields(topic.id, **fields)
+    db.update_fields(topic.id, touch=False, **fields)
     db.log_visibility(topic.id, st.visibility, now_iso)
     return changes, studio
 

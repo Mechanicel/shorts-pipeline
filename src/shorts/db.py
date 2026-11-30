@@ -247,10 +247,12 @@ class Database:
             args.append(limit)
         return [Topic.from_row(r) for r in self._conn.execute(sql, args)]
 
-    def update_fields(self, topic_id: int, **fields: Any) -> None:
+    def update_fields(self, topic_id: int, touch: bool = True, **fields: Any) -> None:
+        """touch=False: updated_at bleibt (z. B. YouTube-Abgleich – sonst zählen Kosten/Dubletten ewig mit)."""
         if not fields:
             return
-        fields["updated_at"] = _now()
+        if touch:
+            fields["updated_at"] = _now()
         cols = ", ".join(f"{k}=?" for k in fields)
         self._conn.execute(f"UPDATE topics SET {cols} WHERE id=?", (*fields.values(), topic_id))
 
@@ -398,13 +400,16 @@ class Database:
 
     COVERED = (Status.SKRIPT, Status.VIDEO, Status.WARTET, Status.FREIGEGEBEN, Status.PAKET, Status.HOCHGELADEN)
 
-    def covered_topics(self, channel: str, days: int = 30) -> list[Topic]:
-        """Themen mit fertigem Skript der letzten N Tage (für die Dubletten-Prüfung); gelöschte zählen nicht."""
+    COVERED_DAYS = 60  # kein Thema, das in den letzten 60 Tagen schon behandelt wurde (Auftrag 30.11.2026)
+
+    def covered_topics(self, channel: str, days: int = COVERED_DAYS) -> list[Topic]:
+        """Themen mit fertigem Skript der letzten N Tage (nach Anlage des Themas, für die Dubletten-Prüfung);
+        gelöschte zählen nicht."""
         since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
         marks = ",".join("?" * len(self.COVERED))
         rows = self._conn.execute(
             f"SELECT * FROM topics WHERE channel=? AND status IN ({marks}) AND script_json IS NOT NULL "
-            "AND COALESCE(yt_visibility,'') != 'gelöscht' AND updated_at >= ? ORDER BY id",
+            "AND COALESCE(yt_visibility,'') != 'gelöscht' AND created_at >= ? ORDER BY id",
             (channel, *self.COVERED, since))
         return [Topic.from_row(r) for r in rows]
 
