@@ -1,6 +1,26 @@
 # Statusbericht shorts-pipeline
 
-Stand: 25.11.2026, geprüft an Code, git, SQLite-DB, Docker und Job-Logs auf dem Server. Kanal: „Was ändert sich für dich?“ (DE).
+Stand: 30.11.2026 (Nachtrag oben), Basisbericht vom 25.11.2026. Kanal: „Was ändert sich für dich?“ (DE).
+
+## Nachtrag 30.11.2026
+
+| Thema | Stand |
+|---|---|
+| **Diagnose „Nächste 7 Termine“** | Zeigte längst öffentliche Videos als künftige Termine. Ursache: in Studio vorgezogene Videos behielten in der DB den alten `publish_at`; der Abgleich lief nur von außen (ohne Termin) und einmal täglich; öffentliche Videos zählten weiter als belegte Slots (deshalb bekamen #4070/#4095 den 08./09.12.). Kein Pipeline-Fehler – der Betreiber hatte die Videos in Studio vorgezogen |
+| **YouTube-Abgleich per API** (`ytsync.py`) | `videos.list(status,snippet)`: Sichtbarkeit, `publishAt`, `publishedAt` – YouTube gewinnt. Stündlich (Web, Minute 7), vor jeder Slot-Planung, nach jedem Upload, täglich `check-public`. In Studio geänderte Termine werden übernommen und 3 Tage als „in Studio geändert“ markiert. Fallback: Prüfung von außen. Token braucht Scope `youtube` (seit 30.11. vorhanden) |
+| Öffentliche Videos | zählen nie als Termin/Slot/Vorrat, Reiter „Veröffentlicht“ mit `yt_published_at` |
+| Termin ändern per API | `reschedule <id> 'JJJJ-MM-TT HH:MM'`, Gegenprobe mit Wiederholung (YouTube liefert nach dem Update kurz den alten Wert) |
+| **Stil v4 „Infotafel 55+“** | ersetzt v2/v3: 12–13 s, Hook mit „du“ + Alter/Status/Geld (bis 3 Neuversuche), nur echte Änderungen mit Datum, Vorauswahl-Score für 55+, Dubletten 60 Tage, Abo-Haken A/B (B nur mit eingeplantem Folgevideo) |
+| **Stil v4.1 „Countdown bis 2027“** | Serie „Noch N Tage bis 2027“, täglich 14:00 ab 01.12. (= 31). Serienkopf in der Safe Zone, N aus dem Termin (Europe/Berlin), Titel „Noch N Tage bis 2027: …“, Playlist „Countdown 2027“, Quellen + „Keine Rechtsberatung“. Folgen werden recherchiert und mit amtlicher Quelle angelegt (`countdown add`), nie automatisch |
+| Countdown-Stand | Folgen 31–27 (01.–05.12.) hochgeladen, privat geplant, in der Playlist: Steuererklärung 2022 (Frist 31.12.), Teilrente/Krankengeld, Mütterrente III, Minijob 633 €/Mindestlohn 14,60 €, Deutschlandticket 66,80 €. Skripte in Claude Code (Abo) geschrieben, `import-script` prüft wie die Pipeline |
+| Reserve | #4070 Rentenreform, #4095 Quishing (privat, ohne Termin); #3561 Handwerker, #3535 Balkonkraftwerk (v4, freigegeben, nicht hochgeladen) |
+| **Planung im Web** | ein Video pro Tag, Standard 14:00, Fenster 10–17 Uhr (außerhalb: Warnung, erlaubt). Videos → Geplant: Datum/Uhrzeit je Video, ↑/↓ tauschen, Prüfung Zukunft/gleiche Minute/Tag/Frist/Countdown-Zahl; hochgeladene private Videos per API, öffentliche nie |
+| **Verwerfen** | bei Fehlern, im Vorrat, bei geplanten Videos: Status „verworfen“, Termin frei, Thema gesperrt (zählt als behandelt), mit Grund. Privat auf YouTube: Dialog mit Titel + ID, Löschen erst nach Haken; öffentlich nie |
+| Themenliste | Videos → Themen: offene Themen mit 55+-Score und Begründung, Auswahl → erzeugen; „Neu bewerten“ (`topics`) |
+| Statistik | Abos und Kommentare je Stil (`subscribersGained` neu), Countdown-Auswertung, Abo-Haken A/B |
+| Vorrat | Warnung unter 5 Tagen am Stück, nennt die erste Lücke |
+| Neue Befehle | `sync`, `reschedule`, `swap`, `discard`, `topics`, `countdown add/list/move`, `import-script`, `render --ids`, `pipeline --ids` |
+| Offen | „Finde deine Zeile“, Teaser „Morgen: noch N Tage“, Zwischenauswertung nach 7 Folgen, Recherche ab Folge 26 (06.12., spätestens 03.12.) |
 
 ## Nachtrag 25.11.2026 abends
 

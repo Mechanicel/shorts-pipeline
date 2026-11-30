@@ -21,7 +21,7 @@ sich daran; die CSS-Variablen stehen in `base.html`, die Bausteine in `_macros.h
 |---|---|---|
 | Heute | `/` | 4 Kennzahlen, „Braucht dich“ (nur wenn nicht leer), nächste 7 Termine, Erstellen. Passt bei leerer Box auf 1440×900 |
 | Freigabe | `/freigabe` | Freigabe-Karten (Video, Tafel, Skript, Belege, Warnungen, Kosten) und „Freigegeben – bereit zum Hochladen“ |
-| Videos | `/videos?tab=…`, `/videos/<id>` | Reiter Geplant · Öffentlich · Abgelehnt/Verworfen · Gelöscht; Zeile klickbar → Detailseite mit allem |
+| Videos | `/videos?tab=…`, `/videos/<id>` | Reiter Geplant (Sendeplan: Datum/Uhrzeit je Video, ↑/↓, Verwerfen; Reserve ohne Termin am Ende) · Themen (offene Themen mit Score, Auswahl → erzeugen) · Veröffentlicht · Abgelehnt/Verworfen · Gelöscht; Detailseite mit Termin und Verwerfen |
 | Statistik | `/statistik` | Diagramm angesehen vs. weggewischt, Stil-Vergleich, ein Sammelformular für Studio-Werte |
 | Recherche | `/recherche`, `/recherche/<id>` | Lauf, Sichtungsstand, Treffer; Aussortierte eingeklappt; Sichtung auf der Detailseite |
 | Jobs | `/jobs`, `/jobs/<id>` | Protokoll mit Filter (Alle/Fehler/Warnungen) und Seiten |
@@ -44,7 +44,7 @@ die Liste zurück.
 | Primärknopf | Navy `#0b1f3a`, weiße Schrift; sekundär: Karte mit Linie |
 | Akzent | Gelb `#ffd23f` nur als Textmarker (Navigation, nächster Termin, laufender Job) |
 | Semantik | ok `#15803d`/`#ecf8f0`, Hinweis `#92400e`/`#fdf5e6`, Fehler `#b91c1c`/`#fdf0f0`, Info Navy/`#eaeff6` |
-| Stilfarben (nur Diagramm) | v1 `#94a3b8`, v2 `#0b1f3a`, v3 `#d4a017` |
+| Stilfarben (nur Diagramm) | v1 `#94a3b8`, v2 `#0b1f3a`, v3 `#d4a017`, v4 `#2e7d5b`, v4.1 `#c0392b` |
 
 - **Abstände:** Raster 4 px. Karten 20 px Innenabstand, Kennzahlen 16/20, Tabellenzellen 12/16, Abstand zwischen
   Abschnitten 32 px, Seitenrand 32 px (mobil 16 px).
@@ -60,6 +60,8 @@ die Liste zurück.
   wartet/Entwurf/Frist = Hinweis, Fehler/gelöscht/abgelehnt = Fehler, geplant/in Arbeit/läuft = Info, frei/verworfen = neutral.
 - `law(status)` – Rechtsstatus einer Merkliste (geplant hier neutral).
 - `job_badge(job)`, `style("v2")` (Stil-Tag in Mono), `when(iso)` (Datum + relative Angabe), `icon(code)`.
+- `discard(topic, next)` – Verwerfen-Knopf mit `<dialog>` (Grund; bei privatem YouTube-Video Titel + ID und Pflicht-Haken).
+- `schedule_form(topic, next)` – `datetime-local` in Berliner Zeit + Speichern.
 
 ## Texte
 

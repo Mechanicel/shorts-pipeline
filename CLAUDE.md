@@ -48,10 +48,14 @@ eigenen Quellen → neuer Eintrag in `config/channels.yaml`, eigene `credentials
 | `analytics.py` | YouTube Analytics API (`yt-analytics.readonly`, Token mit beiden Scopes via `auth_youtube.py`): täglich views/engagedViews/Ø-Dauer/Ø-%/Likes/Kommentare/Shares in `yt_stats`, Aufrufe nach 72 h in `topics.yt_views_72h`, Stil-Vergleich im Dashboard. „Angesehen vs. weggewischt“ liefert die API NICHT → Eingabefeld (`topics.yt_viewed_rate`) |
 | `styles/` | **Stil-Register.** Je Stil ein Modul mit Unterklasse von `Style` (`hook_tafel.py` = v2, `merkliste.py` = v3, `LegacyStyle` = v1 nur Anzeige): `write` (Claude + Prüfungen → `Draft` ok/discard/unfit), `render`, `review_text` (Telegram), `description` (YouTube), `warning_badges`, `card_template` (Freigabe-Karte in `templates/styles/`), Label/Farbe. Pipeline, Bot, Upload, Web und CLI lesen nur das Register. **Neuer Stil = neue Datei + Eintrag in `_build()`.** Aktive Stile je Kanal in den Einstellungen (`styles_<kanal>`), Standard = `STYLE_MODE` |
 | `source_store.py` | **Quellen je Kanal im Web bearbeitbar** (Einstellungen → Quellen, `sources_<kanal>` in app_settings; Startbestand = `channels.yaml`, solange nichts gespeichert ist). Je Quelle optional `styles` (leer = alle): Themen bekommen nur erlaubte Stile, `--style v3` nimmt nur Themen aus v3-Quellen, passt der einzige Stil nicht → verworfen statt Ersatzstil. Statistik Themen/Videos je Quelle (30 Tage) |
+| `ytsync.py` | **YouTube → DB (YouTube gewinnt):** `videos.list(status,snippet)` → `yt_visibility`, `publish_at` (= `publishAt`, öffentlich → None), `yt_published_at`; Studio-Änderungen werden übernommen und 3 Tage markiert (`yt_publish_prev/changed_at`); Fallback Prüfung von außen. Stündlich im Web, vor Slot-Vergabe, nach Upload. Außerdem `reschedule` (publishAt per API, Gegenprobe mit Wiederholung, eigener Termin 15 min geschützt), `swap`, `unschedule` (Reserve), Playlist „Countdown 2027“. Token braucht Scope `youtube` |
+| `planning.py` | Termin je Video prüfen/setzen (Zukunft ≥ 15 min, nie gleiche Minute; Warnung außerhalb Fenster 10–17, zweites Video am Tag, Frist, Countdown-Zahl), ↑/↓-Nachbarn, **Verwerfen** (Status verworfen, Termin frei, Thema gesperrt; privat auf YouTube nur mit Bestätigung löschen, öffentlich nie) |
+| `infotafel.py` | **Stil v4** (ersetzt v2/v3): v3-Tafel 12–13 s, Hook „du“ + Alter/Status/Geld (`hook_target`), 3 Neuversuche, Abo-Haken A/B (`choose_cta`, B nur mit eingeplantem Folgevideo ≤ 7 Tage) |
+| `countdown.py` | **Stil v4.1 „Countdown bis 2027“**: Serienkopf „Noch N Tage“ in der Safe Zone, N aus dem Termin (Berlin), Titel-Präfix, Beschreibung mit Quellen + „Keine Rechtsberatung“; Folgen per `countdown add` mit amtlichen URLs, nie automatisch (`Style.auto=False`) |
 | `actions.py` | Freigeben/Ablehnen/`regenerate` für Bot, CLI und Web (entfernt alte Telegram-Buttons) |
 | `publiccheck.py` | `check-public`: Sichtbarkeit von außen (oEmbed + playabilityStatus) |
 | `web/` | Webinterface (FastAPI, Port 8080, Dienst `web`): Seiten Heute · Freigabe · Videos · Statistik · Recherche · Jobs · Einstellungen (je eine Aufgabe), **Kanal pro Anfrage** (Cookie `kanal`, Umschalter oben links ab 2 Kanälen, `current(request)` statt festem Kanal, ein Scheduler je Kanal), `views.py` = testbare Aufbereitung (Reiter, Zeitleiste, Klartext-Fehler, SVG-Diagramm), Passwort beim ersten Start (scrypt), Login-Sperre; **Zeitplan** (APScheduler, `schedule_<kanal>` in `app_settings`) startet CLI-Jobs als Subprozess (`job_runs`, Logs in `data/logs/`). **Design: `docs/ui/DESIGN.md` verbindlich** |
-| `__main__.py` | CLI: `pipeline [--dry-run] [--limit N] [--style v2|v3]`, `collect`, `status`, `upload [--sofort] [--only ID]`, `check-public`, `research`, `regenerate <id> [--style v2|v3]`, `retry`, `auth-check`, `refresh-dates`, `bot`, `web`; flock auf `data/job.lock` |
+| `__main__.py` | CLI: `pipeline [--dry-run] [--limit N] [--style v4] [--ids 1,2]`, `collect`, `topics [--collect]`, `status`, `upload [--sofort] [--only ID]`, `check-public`, `sync`, `reschedule <id> 'JJJJ-MM-TT HH:MM'`, `swap a b`, `discard <id> [--confirm-id]`, `countdown add|list|move`, `import-script <id> <json>`, `render --ids`, `research`, `regenerate <id>`, `retry`, `auth-check`, `refresh-dates`, `bot`, `web`; flock auf `data/job.lock` |
 
 Status: `neu → skript → video → wartet_auf_freigabe → freigegeben → hochgeladen`; Nebenwege `verworfen`
 (Claude/zu kurz/veraltet >21 Tage), `abgelehnt` (Betreiber), `fehler` (retrybar via `retry`).
@@ -124,6 +128,15 @@ docker compose up -d bot
 - Bundesregierung-Feeds: `/service/rss/breg-de/<id>/feed.xml` (1151246 Artikel, 1151244 Pressemitteilungen).
 - feedparser liefert UTC-`struct_time` → `calendar.timegm`, nicht `mktime` (Container-TZ ist Berlin).
 
+## Stand (2026-11-30)
+**Abgleich:** YouTube ist die Wahrheit (`ytsync.py`, stündlich). Öffentliche Videos sind nie Termine/Slots/Vorrat.
+**Planung:** ein Video pro Tag, Standard 14:00, Fenster 10–17 (Einstellungen → Veröffentlichung); je Video änderbar
+unter Videos → Geplant. Vorrat-Warnung unter 5 Tagen am Stück.
+**Stile:** v4 automatisch (v2/v3 nur noch Anzeige), v4.1 Countdown nur für recherchierte Folgen. Countdown läuft ab
+01.12. täglich 14:00 (Folgen 31–27 hochgeladen); Recherche je Folge mit amtlicher Quelle, ≥ 3 Tage Vorlauf. Skripte
+können in Claude Code (Abo) geschrieben und per `import-script` mit denselben Prüfungen übernommen werden.
+Reserve: #4070, #4095 (privat ohne Termin), #3561, #3535 (freigegeben). Details: `docs/STATUS.md`.
+
 ## Stand (2026-11-25)
 **Zeitsteuerung:** nur noch der Zeitplan im Webinterface (APScheduler, `schedule_<kanal>` in `app_settings`).
 Keine systemd-Timer mehr (Units am 25.11. aus dem Repo entfernt, auf dem Host deaktiviert). Aktiv: Sichtbarkeitsprüfung täglich 12:00.
@@ -160,7 +173,7 @@ Fest gewählt v3, aber keine Liste möglich → **kein Ersatz-Video als v2**: La
 Fakten oder nur alte Regeln) → Grund in der Notiz, Thema läuft als v2. Vorschau ohne Upload/echte DB:
 `docker compose run --rm job preview <URL> [--only v2|v3]` → Telegram. Anthropic-Clients mit `timeout=240`
 (eine hängende Verbindung blockierte sonst 10 min). Quellen: „Bundesregierung – Neuregelungen“ (Hub-Seite der
-Monatsübersichten) neu; Pressemitteilungen, BMF, BNetzA mit `enabled: false` (0 Videos aus 57 Themen).
+Monatsübersichten) neu; Pressemitteilungen, BMF, BNetzA mit `enabled: false` (0 Videos aus 57 Themen). Seit 27.11. zusätzlich tagesschau – Verbraucher, Stiftung Warentest (`max_items` 25, Feed ~200 Einträge), n-tv – Ratgeber (Text-Extraktion geprüft; BMG/MDR-Feeds liefern per trafilatura nur Teaser, viele Ministeriums-Feeds 404).
 
 **Ausreißer-Recherche (seit 25.11.):** `docker compose run --rm job research --terms 10`. Nur Data API v3 mit
 `YT_API_KEY`; max. 40 search-Aufrufe/Lauf; Kanal-Median 7 Tage gecacht; jeder Lauf schreibt Snapshots (Wachstum).
