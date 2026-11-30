@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -72,13 +72,13 @@ def test_bekannte_loeschung_warnt_nicht_erneut(capsys) -> None:
     orig = pc.report
     pc.report = lambda status, summary: reported.append((status, summary))
     try:
-        run_check(db, "de", checker=checker)
+        run_check(db, "de", checker=checker, now=NOW)
         assert reported[-1][0] == "ok" and "1 bekannt gelöscht" in reported[-1][1]   # bekannte Löschung: keine Warnung
         states["YT4"] = "gelöscht"                                                    # neu gelöscht
-        run_check(db, "de", checker=checker)
+        run_check(db, "de", checker=checker, now=NOW)
         assert reported[-1][0] == "warn" and f"#{ids['public_neu']} neu gelöscht" in reported[-1][1]
         assert db.get(ids["public_neu"]).yt_deleted_at
-        run_check(db, "de", checker=checker)                                         # am nächsten Tag: bekannt
+        run_check(db, "de", checker=checker, now=NOW)                                         # am nächsten Tag: bekannt
         assert reported[-1][0] == "ok"
         hist = db.visibility_history(ids["public_neu"])
         assert [h["visibility"] for h in hist] == ["öffentlich", "gelöscht"]          # nur Wechsel protokolliert
@@ -153,7 +153,8 @@ def test_sammelformular_speichert_alle_werte(client) -> None:
 def test_alle_seiten_und_alte_adressen(client) -> None:
     settings, c = client
     db = Database(settings.db_path)
-    tid = _video(db, 1, "2026-11-30T16:00:00Z", "privat")
+    soon = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT16:00:00Z")
+    tid = _video(db, 1, soon, "privat")
     for path in ("/", "/freigabe", "/videos", "/videos?tab=geloescht", f"/videos/{tid}", "/statistik",
                  "/recherche", "/jobs", "/jobs?filter=fehler", "/einstellungen"):
         r = c.get(path)

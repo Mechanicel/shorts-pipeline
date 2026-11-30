@@ -64,8 +64,10 @@ def check_video(video_id: str) -> Visibility:
     return Visibility(video_id, oe.status_code, status, reason, parse_publish_date(page.text))
 
 
-def run_check(db: Database, channel: str, extra_ids: list[str] | None = None, checker=check_video) -> int:
-    now = datetime.now(timezone.utc)
+def run_check(db: Database, channel: str, extra_ids: list[str] | None = None, checker=check_video,
+              now: datetime | None = None) -> int:
+    """Prüfung von außen (Fallback, wenn die YouTube-API nicht nutzbar ist; ytsync.py ist der Normalweg)."""
+    now = now or datetime.now(timezone.utc)
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     topics = [t for t in db.by_status(Status.HOCHGELADEN, channel) if t.youtube_id]
     rows = [(t.id, t.youtube_id, t.publish_at, (t.script or {}).get("title", t.title)) for t in topics]
