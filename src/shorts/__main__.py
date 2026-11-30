@@ -193,6 +193,28 @@ def cmd_check_public(args, settings) -> int:
     return rc
 
 
+def cmd_reschedule(args, settings) -> int:
+    """Termin eines privaten Videos ändern (Berliner Zeit), danach per videos.list prüfen."""
+    from datetime import datetime, timezone
+
+    from .result import OK, report
+    from .upload import parse_publish_at
+    from .web.views import fmt_dt
+    from .ytsync import manage_client, reschedule, sync_channel, verify_publish_at
+
+    db, channel = _db(settings, False), get_channel(args.channel)
+    yt = manage_client(channel)
+    sync_channel(db, channel, client=yt)  # erst den Stand von YouTube übernehmen
+    old = db.get(args.topic_id).publish_at
+    new = reschedule(db, yt, args.topic_id, parse_publish_at(args.when, datetime.now(timezone.utc)))
+    t = db.get(args.topic_id)
+    seen = verify_publish_at(yt, t.youtube_id, new)  # Gegenprobe per videos.list (mit Wartezeit)
+    if seen != new:
+        raise RuntimeError(f"Gegenprobe: YouTube meldet nach 70 s noch {seen} statt {new}")
+    report(OK, f"#{t.id} umgeplant: {fmt_dt(old)} → {fmt_dt(new)} (per videos.list bestätigt)")
+    return 0
+
+
 def cmd_sync(args, settings, db=None) -> int:
     """YouTube → DB: Sichtbarkeit, Termin (publishAt), Veröffentlichungszeit. YouTube gewinnt."""
     from .result import OK, WARN, report
@@ -483,6 +505,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="alle Videos dieses Laufs sofort öffentlich hochladen (ohne Termin)")
     sp = add("check-public", cmd_check_public, "YouTube-Abgleich + Vorrat + Analytics (täglich)")
     sp.add_argument("--id", action="append", default=[], help="zusätzliche YouTube-Video-ID")
+    sp = add("reschedule", cmd_reschedule, "Termin eines privaten Videos per API ändern")
+    sp.add_argument("topic_id", type=int)
+    sp.add_argument("when", metavar="'JJJJ-MM-TT HH:MM'", help="neuer Termin, Berliner Zeit")
     add("sync", cmd_sync, "YouTube-Abgleich: Sichtbarkeit + Termine aus YouTube übernehmen (stündlich im Web)")
     sp = add("research", cmd_research, "Ausreißer-Recherche: erfolgreiche Shorts kleiner Kanäle (YouTube Data API)")
     sp.add_argument("--terms", type=int, default=0, help="nur die ersten N Suchbegriffe aus research.yaml")

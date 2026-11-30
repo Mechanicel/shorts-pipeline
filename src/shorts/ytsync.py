@@ -31,6 +31,7 @@ UNLISTED = "nicht gelistet"
 PRIVACY = {"public": PUBLIC, "private": PRIVATE, "unlisted": UNLISTED}
 STUDIO_TOLERANCE = timedelta(minutes=10)  # Veröffentlichung „pünktlich“, wenn sie so nah am Termin liegt
 STUDIO_MARK_DAYS = 3                      # so lange zeigt die UI „in Studio geändert“
+OWN_CHANGE_GRACE = timedelta(minutes=15)  # YouTube liefert nach videos.update kurz noch den alten Termin
 
 
 class MissingScope(RuntimeError):
@@ -159,6 +160,11 @@ def apply_state(db: Database, topic: Topic, st: YtState, now: datetime) -> tuple
             new_publish = None  # öffentlich = kein Termin mehr, belegt keinen Slot
         else:
             new_publish = st.publish_at if st.publish_known else topic.publish_at
+            own = _dt(topic.yt_publish_set_at)
+            if own and now - own < OWN_CHANGE_GRACE and new_publish != topic.publish_at:
+                log.info("#%s: YouTube meldet noch %s, eigener Termin %s ist frisch – behalten",
+                         topic.id, new_publish, topic.publish_at)
+                new_publish = topic.publish_at  # veralteter Lesestand nach eigener Änderung
             if st.publish_known and topic.publish_at and new_publish and new_publish != topic.publish_at:
                 studio = True
         if new_publish != topic.publish_at:
@@ -265,3 +271,72 @@ def safe_sync(db: Database, channel: ChannelConfig, **kw) -> SyncResult | None:
     except Exception:
         log.exception("YouTube-Abgleich fehlgeschlagen")
         return None
+
+
+# ------------------------------------------------------------------ Termin ändern (videos.update)
+WRITABLE_STATUS = ("privacyStatus", "publishAt", "embeddable", "license", "publicStatsViewable",
+                   "selfDeclaredMadeForKids", "containsSyntheticMedia")
+
+
+class RescheduleError(ValueError):
+    pass
+
+
+def check_new_slot(db: Database, topic: Topic, publish_at: str, now: datetime) -> None:
+    """Termin muss in der Zukunft liegen (≥ 15 min) und darf keine Minute mit einem anderen Video teilen."""
+    when = _dt(publish_at)
+    if when < now + timedelta(minutes=15):
+        raise RescheduleError("Termin muss mindestens 15 Minuten in der Zukunft liegen")
+    minute = when.strftime("%Y-%m-%dT%H:%M")
+    for other in db.planned_topics(topic.channel):
+        if other.id != topic.id and other.publish_at and other.publish_at[:16] == minute:
+            raise RescheduleError(f"#{other.id} hat schon denselben Termin")
+
+
+def reschedule(db: Database, youtube, topic_id: int, publish_at: str, now: datetime | None = None) -> str:
+    """Termin eines hochgeladenen, privaten Videos per API ändern; YouTube-Antwort → DB. Liefert den neuen Termin.
+    Öffentliche Videos werden nie angefasst. Kosten: videos.list 1 + videos.update 50 Einheiten."""
+    now = now or datetime.now(timezone.utc)
+    topic = db.get(topic_id)
+    if topic.status != Status.HOCHGELADEN or not topic.youtube_id:
+        raise RescheduleError(f"#{topic_id} ist nicht hochgeladen")
+    check_new_slot(db, topic, publish_at, now)
+    resp = youtube.videos().list(part="status", id=topic.youtube_id).execute()
+    if not resp.get("items"):
+        raise RescheduleError(f"#{topic_id}: Video {topic.youtube_id} nicht gefunden")
+    status = resp["items"][0]["status"]
+    if norm_iso(status.get("publishAt")) == norm_iso(publish_at) and status.get("privacyStatus") == "private":
+        db.update_fields(topic_id, publish_at=norm_iso(publish_at), yt_publish_prev=None, yt_publish_changed_at=None)
+        return norm_iso(publish_at)  # steht schon so bei YouTube – kein Update nötig
+    if status.get("privacyStatus") != "private":
+        raise RescheduleError(f"#{topic_id} ist {status.get('privacyStatus')} – nur private Videos lassen sich planen")
+    body_status = {k: v for k, v in status.items() if k in WRITABLE_STATUS}
+    body_status.update(privacyStatus="private", publishAt=publish_at)  # status wird komplett ersetzt → alles mitsenden
+    out = youtube.videos().update(part="status", body={"id": topic.youtube_id, "status": body_status}).execute()
+    confirmed = norm_iso(out.get("status", {}).get("publishAt"))
+    if confirmed != norm_iso(publish_at):
+        raise RescheduleError(f"#{topic_id}: YouTube bestätigt {confirmed} statt {publish_at}")
+    # eigene Änderung: kein „in Studio geändert“, alte Markierung entfällt
+    now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    db.update_fields(topic_id, publish_at=confirmed, yt_visibility=PRIVATE, yt_publish_prev=None,
+                     yt_publish_changed_at=None, yt_checked_at=now_iso, yt_publish_set_at=now_iso)
+    log.info("#%s: Termin %s → %s", topic_id, topic.publish_at, confirmed)
+    return confirmed
+
+
+def verify_publish_at(youtube, video_id: str, expected: str, tries: int = 8, wait: float = 10,
+                      sleep=None) -> str | None:
+    """Gegenprobe per videos.list; YouTube ist nach einem Update kurz inkonsistent → mehrmals mit Pause lesen.
+    Liefert den zuletzt gelesenen Termin (== expected bei Erfolg)."""
+    import time
+    sleep = sleep or time.sleep
+    seen = None
+    for attempt in range(tries):
+        resp = youtube.videos().list(part="status", id=video_id).execute()
+        items = resp.get("items", [])
+        seen = norm_iso(items[0]["status"].get("publishAt")) if items else None
+        if seen == norm_iso(expected):
+            return seen
+        if attempt < tries - 1:
+            sleep(wait)
+    return seen

@@ -159,6 +159,7 @@ class Topic:
     style_pick: str | None = None  # von Hand gewählter Stil (v2/v3); None = automatisch nach STYLE_MODE
     yt_publish_prev: str | None = None        # Termin vor der letzten Änderung in YouTube Studio
     yt_publish_changed_at: str | None = None  # wann der Abgleich die Studio-Änderung erkannt hat
+    yt_publish_set_at: str | None = None      # wann die Pipeline selbst den Termin per API gesetzt hat
 
     @property
     def script(self) -> dict[str, Any] | None:
@@ -191,7 +192,7 @@ class Database:
         wanted = {"topics": ("background_credit", "cost_json", "yt_visibility", "yt_checked_at", "yt_published_at",
                              "triage", "triage_score", "style", "yt_viewed_rate", "yt_views_72h",
                              "video_seconds", "yt_deleted_at", "style_pick", "yt_publish_prev",
-                             "yt_publish_changed_at"),
+                             "yt_publish_changed_at", "yt_publish_set_at"),
                   "job_runs": ("result_status", "result_summary")}
         # Alte Einheiten-Zählung (1.600 je Upload) einmalig in Upload-Anzahl übernehmen
         if not self._conn.execute("SELECT 1 FROM upload_counts LIMIT 1").fetchone():

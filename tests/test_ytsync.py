@@ -221,3 +221,71 @@ def test_upload_gleicht_vor_planung_und_danach_ab(monkeypatch, quiet) -> None:
     upload.run_uploads(quiet, db, ch, now=NOW, sync=sync, sleep=lambda s: None)
     assert len(calls) == 2                                                # davor + danach
     assert db.get(tid).publish_at == "2026-12-01T16:00:00Z"               # der in Studio frei gewordene Slot
+
+
+# ------------------------------------------------------------------ Umplanen
+class FakeUpdate(FakeYouTube):
+    def update(self, part: str, body: dict):
+        self.updated = body
+        self.items[body["id"]]["status"].update(body["status"])
+        return self
+
+    def execute(self):
+        if hasattr(self, "updated") and not hasattr(self, "_done"):
+            self._done = True
+            return self.items[self.updated["id"]]
+        return super().execute()
+
+
+def test_reschedule_sendet_vollen_status_und_prueft_kollision() -> None:
+    from shorts.ytsync import RescheduleError, reschedule
+    db = Database(":memory:")
+    a = _uploaded(db, 1, "A", "2026-12-08T16:00:00Z")
+    _uploaded(db, 2, "B", "2026-12-02T13:00:00Z")
+    pub = _uploaded(db, 3, "P", None, "öffentlich")
+    db.update_fields(a, yt_publish_changed_at="2026-11-30T20:00:00Z", yt_publish_prev="x")
+    yt = FakeUpdate([{**item("A", "private", "2026-12-08T16:00:00Z"),
+                      "status": {"privacyStatus": "private", "publishAt": "2026-12-08T16:00:00Z", "license": "youtube",
+                                 "embeddable": True, "selfDeclaredMadeForKids": False, "uploadStatus": "processed",
+                                 "containsSyntheticMedia": True}}])
+    with pytest.raises(RescheduleError, match="denselben Termin"):
+        reschedule(db, yt, a, "2026-12-02T13:00:00Z", now=NOW)
+    with pytest.raises(RescheduleError, match="Zukunft"):
+        reschedule(db, yt, a, "2026-11-30T21:05:00Z", now=NOW)
+    assert reschedule(db, yt, a, "2026-12-01T13:00:00Z", now=NOW) == "2026-12-01T13:00:00Z"
+    sent = yt.updated["status"]
+    assert sent["publishAt"] == "2026-12-01T13:00:00Z" and sent["containsSyntheticMedia"] is True
+    assert "uploadStatus" not in sent and sent["license"] == "youtube"
+    t = db.get(a)
+    assert t.publish_at == "2026-12-01T13:00:00Z" and t.yt_publish_changed_at is None   # eigene Änderung
+    with pytest.raises(RescheduleError, match="nur private Videos"):
+        reschedule(db, FakeUpdate([item("P", "public")]), pub, "2026-12-03T13:00:00Z", now=NOW)
+
+
+def test_frischer_eigener_termin_wird_nicht_vom_alten_lesestand_ueberschrieben() -> None:
+    db = Database(":memory:")
+    tid = _uploaded(db, 1, "A", "2026-12-01T13:00:00Z")
+    db.update_fields(tid, yt_publish_set_at="2026-11-30T20:55:00Z")
+    stale = FakeYouTube([item("A", "private", "2026-12-01T10:00:00Z")])
+    sync_channel(db, CH, client=stale, checker=no_external, now=NOW)                       # 5 min später
+    assert db.get(tid).publish_at == "2026-12-01T13:00:00Z" and db.get(tid).yt_publish_changed_at is None
+    sync_channel(db, CH, client=stale, checker=no_external, now=NOW + timedelta(minutes=20))  # danach gilt YouTube
+    assert db.get(tid).publish_at == "2026-12-01T10:00:00Z" and db.get(tid).yt_publish_changed_at
+
+
+def test_verify_publish_at_wartet_auf_konsistenz() -> None:
+    from shorts.ytsync import verify_publish_at
+    answers = iter(["2026-12-01T10:00:00Z", "2026-12-01T10:00:00Z", "2026-12-01T13:00:00.000Z"])
+
+    class Lagging:
+        def videos(self):
+            return self
+
+        def list(self, part, id):
+            return self
+
+        def execute(self):
+            return {"items": [{"status": {"publishAt": next(answers)}}]}
+    waits = []
+    assert verify_publish_at(Lagging(), "A", "2026-12-01T13:00:00Z", sleep=waits.append) == "2026-12-01T13:00:00Z"
+    assert len(waits) == 2
