@@ -15,6 +15,7 @@ class HookTafel(Style):
     key, db_value, label, color = "v2", "v2-hook-frame0", "v2 · Hook-Tafel", "#0b1f3a"
     card_template = "styles/hook_tafel.html"
     description_hint = "Hook als Tafel ab dem ersten Bild, danach Faktenkarten und Wort-Untertitel, etwa 25 s. Passt zu jedem Thema"
+    creatable = False  # seit 30.11.2026 durch v4 ersetzt; bleibt für Anzeige/Statistik alter Videos
 
     def write(self, pipe, topic, args, text) -> Draft:
         from ..script import unverified_numbers, unverified_quotes

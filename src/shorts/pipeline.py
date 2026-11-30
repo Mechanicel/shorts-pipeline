@@ -111,6 +111,7 @@ class Pipeline:
         self._run_cost = 0.0
         self.skip_age_check = False  # nur für Vorschauen (preview): ältere Quellen zulassen
         self.style_pick: str | None = None  # 'v2'/'v3' von Hand für diesen Lauf (pipeline --style), sonst STYLE_MODE
+        self.only_ids: set[int] = set()     # nur diese Themen skripten (pipeline --ids)
         self.triage = triage or (PassAllTriage() if dry_run else HaikuTriage(settings, channel))
 
     # ------------------------------------------------------------------ steps
@@ -140,13 +141,12 @@ class Pipeline:
         report.discard_reasons.append(category)
         report.discard_examples.append(f"#{topic.id} {topic.title[:60]} – {note}")
 
-    def step_script(self, report: RunReport) -> None:
-        target = self.ch.max_videos_per_run - len(self.db.by_status(Status.SKRIPT, self.ch.key))
-        if target <= 0:
-            return
+    def screen(self, report: RunReport, rescreen: bool = False) -> list[Topic]:
+        """Stufen 0–2 (Alter, Vorfilter, Haiku-Vorauswahl inkl. Dubletten und Priorität) für offene Themen.
+        rescreen=True: auch schon eingeschätzte Themen neu bewerten (Befehl `topics`, z. B. nach neuen Kriterien).
+        Liefert die Themen, die weiter dürfen."""
         # Per 'regenerate' neu eingereihte Themen zuerst (prev_status gesetzt) – sie überspringen Filter/Vorauswahl
         queue = sorted(self.db.by_status(Status.NEU, self.ch.key), key=lambda t: t.prev_status is None)
-
         # Stufe 0: Themen mit bekanntem, zu altem Quelldatum gleich aussortieren (spart auch die Vorauswahl)
         now = datetime.now(timezone.utc)
         fresh: list[Topic] = []
@@ -168,8 +168,15 @@ class Pipeline:
                 kept.append(t)
 
         # Stufe 2: Vorauswahl mit günstigem Modell (nur Titel + Anriss, ein Aufruf) inkl. Dubletten und Priorität
-        to_screen = [t for t in kept if t.triage is None and not t.prev_status][: self.s.triage_max]
-        if to_screen:
+        pending = [t for t in kept if (rescreen or t.triage is None) and not t.prev_status]
+        if not rescreen:
+            pending = pending[: self.s.triage_max]  # normaler Lauf: ein Aufruf
+        for start in range(0, len(pending), self.s.triage_max):
+            self._screen_batch(pending[start:start + self.s.triage_max], report)
+        return kept
+
+    def _screen_batch(self, to_screen: list[Topic], report: RunReport) -> None:
+        if to_screen:  # ein Haiku-Aufruf für bis zu TRIAGE_MAX Themen
             covered = covered_listing(self._covered())
             try:
                 verdicts = self.triage.screen([Candidate(t.id, t.title, t.summary or "") for t in to_screen], covered)
@@ -192,14 +199,24 @@ class Pipeline:
                 elif dup is not None:
                     self.db.update_fields(t.id, triage=f"Dublette von #{dup}: {v.reason}", triage_score=str(v.score))
                     self._discard(t, report, "Dublette", f"Vorauswahl: Dublette von #{dup} ({v.reason})")
+                elif not v.dated_change:
+                    self.db.update_fields(t.id, triage=f"Ratgeber: {v.reason}", triage_score=str(v.score))
+                    self._discard(t, report, "Vorauswahl: Ratgeber ohne Änderung mit Datum", f"Vorauswahl: {v.reason}")
                 else:
                     self.db.update_fields(t.id, triage=f"ok: {v.reason}", triage_score=str(v.score))
 
+    def step_script(self, report: RunReport) -> None:
+        target = self.ch.max_videos_per_run - len(self.db.by_status(Status.SKRIPT, self.ch.key))
+        if target <= 0:
+            return
+        kept = self.screen(report)
         # Stufe 3: Skript mit dem großen Modell – nur für Themen, die die Vorauswahl bestanden haben,
         # neu eingereihte zuerst, dann nach Priorität der Vorauswahl
         budget_calls = self.ch.max_new_topics_per_run
         ready = [self.db.get(t.id) for t in kept]
         ready = [t for t in ready if t.status == Status.NEU and (t.prev_status or (t.triage or "").startswith("ok"))]
+        if self.only_ids:  # vom Betreiber freigegebene Themenliste (pipeline --ids)
+            ready = [t for t in ready if t.id in self.only_ids]
         if self.style_pick:  # schon festgestellt, dass das Thema nicht zum Stil passt → nicht erneut bezahlen
             unfit = styles.get(self.style_pick).unfit_note("")
             ready = [t for t in ready if not (t.note or "").startswith(unfit)

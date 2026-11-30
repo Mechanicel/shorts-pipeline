@@ -12,6 +12,8 @@ from shorts.db import Database, Status
 from shorts.pipeline import Pipeline, RunReport
 from shorts.tts import EspeakTTS
 
+pytestmark = pytest.mark.usefixtures("pre_v4_styles")  # Stil-Logik mit v2/v3 (siehe conftest)
+
 
 class NoTriage:
     spent: list = []

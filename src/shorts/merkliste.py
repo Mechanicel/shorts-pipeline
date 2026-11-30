@@ -428,9 +428,9 @@ def render_board(script: dict, background: Image.Image, out: Path, highlight: in
 
 
 # ------------------------------------------------------------------ Video
-def video_length(speech: float) -> float:
-    """Sprechzeit + Lesezeit, hart begrenzt auf 8–12 s."""
-    return round(min(max(speech + READ_SECONDS, MIN_SECONDS), MAX_SECONDS), 2)
+def video_length(speech: float, lo: float = MIN_SECONDS, hi: float = MAX_SECONDS) -> float:
+    """Sprechzeit + Lesezeit, hart begrenzt (v3: 8–12 s, v4: 12–13 s)."""
+    return round(min(max(speech + READ_SECONDS, lo), hi), 2)
 
 
 def highlight_windows(n_items: int, start: float, total: float) -> list[tuple[int, float, float]]:
@@ -444,13 +444,21 @@ def highlight_windows(n_items: int, start: float, total: float) -> list[tuple[in
 
 
 def render_v3(script: dict, audio: Path, speech: float, hook_end: float, background: Path | None,
-              out_dir: Path) -> Path:
+              out_dir: Path, *, lengths: tuple[float, float] = (MIN_SECONDS, MAX_SECONDS),
+              name: str = "short.mp4", board_prefix: str = "board") -> Path:
+    """Tafel-Video. background: Video/Foto (wird zum unscharfen Standbild) oder ein fertiges bg.png
+    (Neu-Rendern mit anderem CTA beim Upload, v4 Variante B)."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    total = video_length(speech)
-    bg = background_still(background, out_dir)
-    base = render_board(script, bg, out_dir / "board.png")
+    total = video_length(speech, *lengths)
+    if background is not None and background.name == "bg.png":
+        bg = Image.open(background).convert("RGB")
+    else:
+        bg = background_still(background, out_dir)
+        bg.save(out_dir / "bg.png")  # für ein späteres Neu-Rendern (gleicher Hintergrund)
+    base = render_board(script, bg, out_dir / f"{board_prefix}.png")
     windows = highlight_windows(len(script.get("items", [])), max(hook_end, 1.0), total)
-    hl = [(render_board(script, bg, out_dir / f"board_hl{i}.png", highlight=i), a, b) for i, a, b in windows]
+    hl = [(render_board(script, bg, out_dir / f"{board_prefix}_hl{i}.png", highlight=i), a, b)
+          for i, a, b in windows]
     inputs = ["-loop", "1", "-framerate", str(FPS), "-i", str(base.resolve()), "-i", str(audio.resolve())]
     for path, _, _ in hl:
         inputs += ["-loop", "1", "-framerate", str(FPS), "-i", str(path.resolve())]
@@ -460,7 +468,7 @@ def render_v3(script: dict, audio: Path, speech: float, hook_end: float, backgro
         last = f"b{n + 1}"
     parts.append(f"[{last}]format=yuv420p[v]")
     parts.append("[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,apad[a]")
-    out = (out_dir / "short.mp4").resolve()
+    out = (out_dir / name).resolve()
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *inputs, "-filter_complex", ";".join(parts),
            "-map", "[v]", "-map", "[a]", "-t", f"{total:.2f}", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
            "-pix_fmt", "yuv420p", "-r", str(FPS), "-c:a", "aac", "-b:a", "192k", "-ar", "48000",

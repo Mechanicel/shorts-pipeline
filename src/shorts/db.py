@@ -160,6 +160,10 @@ class Topic:
     yt_publish_prev: str | None = None        # Termin vor der letzten Änderung in YouTube Studio
     yt_publish_changed_at: str | None = None  # wann der Abgleich die Studio-Änderung erkannt hat
     yt_publish_set_at: str | None = None      # wann die Pipeline selbst den Termin per API gesetzt hat
+    cta_variant: str | None = None            # v4 Abo-Haken: A | B (beim Upload gewählt)
+    cta_text: str | None = None
+    cta_b_possible: str | None = None         # "1" = es gab ein passendes Folgevideo (fairer A/B-Vergleich)
+    cta_followup_id: str | None = None        # Folgevideo, auf das B verweist
 
     @property
     def script(self) -> dict[str, Any] | None:
@@ -192,7 +196,8 @@ class Database:
         wanted = {"topics": ("background_credit", "cost_json", "yt_visibility", "yt_checked_at", "yt_published_at",
                              "triage", "triage_score", "style", "yt_viewed_rate", "yt_views_72h",
                              "video_seconds", "yt_deleted_at", "style_pick", "yt_publish_prev",
-                             "yt_publish_changed_at", "yt_publish_set_at"),
+                             "yt_publish_changed_at", "yt_publish_set_at", "cta_variant", "cta_text",
+                             "cta_b_possible", "cta_followup_id"),
                   "job_runs": ("result_status", "result_summary")}
         # Alte Einheiten-Zählung (1.600 je Upload) einmalig in Upload-Anzahl übernehmen
         if not self._conn.execute("SELECT 1 FROM upload_counts LIMIT 1").fetchone():
@@ -306,6 +311,12 @@ class Database:
             "SELECT style, COUNT(*) FROM topics WHERE channel=? AND style IS NOT NULL AND created_at >= ? "
             "AND status NOT IN ('neu', 'verworfen') GROUP BY style", (channel, since))
         return {r[0]: r[1] for r in rows}
+
+    def cta_counts(self, channel: str) -> dict[str, int]:
+        """Wie oft A/B unter den Videos gewählt wurde, bei denen B möglich war (Ausgleich für den A/B-Test)."""
+        rows = self._conn.execute("SELECT cta_variant, COUNT(*) FROM topics WHERE channel=? AND cta_b_possible='1' "
+                                  "GROUP BY cta_variant", (channel,))
+        return {r[0]: r[1] for r in rows if r[0]}
 
     def planned_publish_times(self, channel: str) -> list[str]:
         """Termine hochgeladener, noch nicht öffentlicher Videos (für die Vorrats-Prüfung)."""

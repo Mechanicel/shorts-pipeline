@@ -16,6 +16,8 @@ from shorts.pipeline import Pipeline, RunReport
 from shorts.script import ShortScript
 from shorts.tts import EspeakTTS
 
+pytestmark = pytest.mark.usefixtures("pre_v4_styles")  # Stil-Logik mit v2/v3 (siehe conftest)
+
 
 def v3(**over) -> dict:
     data = copy.deepcopy(sample_data.SAMPLE_V3)

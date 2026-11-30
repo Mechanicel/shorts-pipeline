@@ -1,4 +1,7 @@
+
 from __future__ import annotations
+
+import pytest
 
 import json
 from dataclasses import replace
@@ -12,6 +15,8 @@ from shorts.pipeline import Pipeline, RunReport
 from shorts.script import SCRIPT_STYLE, ShortScript
 from shorts.triage import (Candidate, HaikuTriage, TriageBatch, TriageItem, Verdict, covered_listing,
                           prefilter_reason, similar_scripts)
+
+pytestmark = pytest.mark.usefixtures("pre_v4_styles")  # Stil-Logik mit v2/v3 (siehe conftest)
 from shorts.tts import EspeakTTS
 
 BLOCK = load_channels()["de"].title_blocklist

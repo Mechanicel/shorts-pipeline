@@ -63,6 +63,11 @@ class Style:
     def unfit_note(self, reason: str) -> str:
         return f"{self.key} nicht möglich: {reason}"
 
+    def prepare_upload(self, db: "Database", channel: Any, topic: "Topic", slot: str | None,
+                       now: Any) -> tuple[str, dict]:
+        """Kurz vor dem Upload (Termin steht fest): Videodatei und zusätzliche DB-Felder. Standard: unverändert."""
+        return topic.video_path or "", {}
+
 
 class LegacyStyle(Style):
     """Erste Videos ohne gespeicherten Stil – nur Anzeige und Statistik."""
@@ -81,8 +86,9 @@ class LegacyStyle(Style):
 
 def _build() -> dict[str, Style]:
     from .hook_tafel import HookTafel
+    from .infotafel import InfoTafel
     from .merkliste import Merkliste
-    styles: list[Style] = [LegacyStyle(), HookTafel(), Merkliste()]  # älteste zuerst; neue Stile hinten anfügen
+    styles: list[Style] = [LegacyStyle(), HookTafel(), Merkliste(), InfoTafel()]  # älteste zuerst; neue hinten
     return {s.key: s for s in styles}
 
 

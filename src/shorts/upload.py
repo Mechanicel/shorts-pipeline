@@ -300,13 +300,21 @@ def run_uploads(settings: Settings, db: Database, channel: ChannelConfig, *, dry
                 continue
             slot = choice.slot
         body = build_metadata(topic, channel, slot)
+        video_path, style_fields = topic.video_path, {}
+        if not dry_run:
+            from . import styles
+            try:  # z. B. v4: Abo-Haken A/B wählen, bei B Tafel neu rendern
+                video_path, style_fields = styles.of_topic(topic).prepare_upload(db, channel, topic, slot, now)
+            except Exception:
+                log.exception("#%s: Vorbereitung (Stil) fehlgeschlagen – Upload mit vorhandenem Video", topic.id)
+                video_path, style_fields = topic.video_path, {}
         if dry_run:
             if slot:
                 taken.add(slot)
             print(f"[dry-run] #{topic.id} → {slot or 'sofort öffentlich'}  {body['snippet']['title']}")
             continue
         try:
-            video_id = upload_with_retry(youtube, topic.video_path, body, sleep=sleep)
+            video_id = upload_with_retry(youtube, video_path, body, sleep=sleep)
         except UploadStopped as exc:
             stopped = exc  # dieses + alle restlichen Videos bleiben unverändert "freigegeben"
             set_block(db, exc.reason, now)
@@ -320,7 +328,7 @@ def run_uploads(settings: Settings, db: Database, channel: ChannelConfig, *, dry
             taken.add(slot)
         db.count_upload(day)
         extra = {"yt_published_at": to_utc_iso(now)} if slot is None else {}
-        db.transition(topic.id, Status.HOCHGELADEN, youtube_id=video_id, publish_at=slot, **extra)
+        db.transition(topic.id, Status.HOCHGELADEN, youtube_id=video_id, publish_at=slot, **extra, **style_fields)
         print(f"Hochgeladen: #{topic.id} → Video-ID: {video_id}  https://youtu.be/{video_id}  "
               + ("(sofort öffentlich)" if slot is None else f"(privat, geplant {slot})"), flush=True)
         done.append(format_upload_line(topic, body["snippet"]["title"], video_id, slot))

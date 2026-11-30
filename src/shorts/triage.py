@@ -75,7 +75,9 @@ class TriageItem(BaseModel):
     duplicate_of: int | None = Field(
         default=None, description="ID eines schon behandelten Themas (COVERED) oder eines früheren ITEMS mit derselben "
                                   "Kernänderung, sonst null.")
-    score: int = Field(default=3, description="Priorität 1–5: wie stark betrifft es viele Menschen konkret und spürbar.")
+    dated_change: bool = Field(default=True, description="false nur, wenn es eindeutig ein reiner Ratgeber/Tipp ohne neue "
+                                                         "Regel, Frist oder Preisänderung mit Datum ist.")
+    score: int = Field(default=3, description="Priorität 1–5 für die Zielgruppe 55+ (siehe System-Prompt).")
     reason: str = Field(description="Begründung auf Deutsch, max. 12 Wörter.")
 
 
@@ -100,9 +102,13 @@ is worded differently. Within ITEMS, if several items cover the same core change
 duplicate_of on the others to its id. Different aspects of one package that are each big enough for a video \
 (e.g. electricity tax vs. fuel price cap) are not duplicates. When unsure, leave duplicate_of null.
 
-score (1–5): 5 = affects very many people directly with money, health, pension, family benefits or a deadline \
-(e.g. pension, child benefit, health insurance, emergency number, money back from a lawsuit); 3 = narrower group \
-or indirect effect; 1 = barely noticeable for individuals.
+Real change with a date: the channel only covers NEW rules, deadlines, price/fee/benefit changes or court rulings with a concrete date (in force since, from, until). Set dated_change=false only if the item is clearly pure advice ("so sparen Sie", "5 Tipps", product tests, explainers of rules that have not changed) without such a change. When unsure, dated_change=true – a later step reads the full article.
+
+Audience: mostly people aged 55+. score (1–5) = how strongly it concerns them concretely:
+5 = pension (Rente, Grundrente, Hinzuverdienst, Rentenbesteuerung), health insurance (Krankenkasse, Zuzahlung, Beiträge), taxes for retirees/employees, long-term care (Pflege, Pflegegrad, Pflegegeld), inheritance/gifts (Erbrecht, Erbschaftsteuer, Testament), consumer traps (Abofallen, Betrugsmaschen, Kündigung, Gebühren, Banken, Energie) – with a concrete date or amount.
+3 = general money/consumer change for everyone, or a narrower group within the audience.
+1–2 = social media, apps, EU design/labelling rules, youth/students/school/training, parental leave, purely digital topics, anything that hardly affects people 55+.
+
 Return exactly one entry per input id. Write the reason in German, max. 12 words."""
 
 
@@ -119,6 +125,7 @@ class Verdict:
     reason: str
     duplicate_of: int | None = None
     score: int = 3
+    dated_change: bool = True
 
 
 class Triage(Protocol):
@@ -164,7 +171,7 @@ class HaikuTriage:
             dup = item.duplicate_of if item.duplicate_of not in (None, item.id) else None
             if dup in pos and pos[dup] >= pos.get(item.id, -1):
                 dup = None  # nur auf frühere Items verweisen, sonst könnten sich zwei gegenseitig verwerfen
-            result[item.id] = Verdict(item.relevant, item.reason, dup, min(max(item.score, 1), 5))
+            result[item.id] = Verdict(item.relevant, item.reason, dup, min(max(item.score, 1), 5), item.dated_change)
         # Fehlende IDs nicht verwerfen – im Zweifel durchlassen
         return {c.id: result.get(c.id, Verdict(True, "keine Einschätzung – durchgelassen")) for c in candidates}
 

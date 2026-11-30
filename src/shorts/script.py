@@ -275,31 +275,46 @@ class ClaudeScriptWriter:
 
     def write_v3(self, *, headline: str, url: str, source_name: str, text: str, source_date: str = "unbekannt",
                  today: str = "", covered: str = "(none)"):
-        """Stil v3 „Merkliste“. Ein Korrekturversuch bei Regel- oder Layoutproblemen (Tafel passt nicht)."""
+        """Stil v3 „Merkliste“. Bis zu zwei Korrekturversuche bei Regel- oder Layoutproblemen."""
+        from .merkliste import V3_SYSTEM, validate_v3
+        return self._write_board(V3_SYSTEM, validate_v3, 2, "Merkliste", headline=headline, url=url,
+                                 source_name=source_name, text=text, source_date=source_date, today=today,
+                                 covered=covered)
+
+    def write_v4(self, *, headline: str, url: str, source_name: str, text: str, source_date: str = "unbekannt",
+                 today: str = "", covered: str = "(none)"):
+        """Stil v4 „Infotafel 55+“. Bis zu MAX_RETRIES_V4 Neuversuche, jeweils mit dem Ablehnungsgrund."""
+        from .infotafel import MAX_RETRIES_V4, V4_SYSTEM, validate_v4
+        return self._write_board(V4_SYSTEM, validate_v4, MAX_RETRIES_V4, "Infotafel", headline=headline, url=url,
+                                 source_name=source_name, text=text, source_date=source_date, today=today,
+                                 covered=covered)
+
+    def _write_board(self, system_template: str, validate, retries: int, name: str, *, headline: str, url: str,
+                     source_name: str, text: str, source_date: str, today: str, covered: str):
         from datetime import date
 
-        from .merkliste import MAX_WORDS_V3, MIN_WORDS_V3, V3_SYSTEM, MerklisteScript, validate_v3
+        from .merkliste import MAX_WORDS_V3, MIN_WORDS_V3, MerklisteScript
 
-        system = V3_SYSTEM.format(channel_name=self._channel.name,
-                                  locale=self._channel.locale_hint or self._channel.language,
-                                  language=self._channel.language, min_words=MIN_WORDS_V3, max_words=MAX_WORDS_V3,
-                                  hook_max=HOOK_MAX_WORDS)
+        system = system_template.format(channel_name=self._channel.name,
+                                        locale=self._channel.locale_hint or self._channel.language,
+                                        language=self._channel.language, min_words=MIN_WORDS_V3,
+                                        max_words=MAX_WORDS_V3, hook_max=HOOK_MAX_WORDS)
         self.spent = []
         user = USER_TEMPLATE.format(source_name=source_name, url=url, headline=headline, text=text,
                                     source_date=source_date, today=today or date.today().isoformat(), covered=covered)
         script = self._call(user, MerklisteScript, system)
-        problems = validate_v3(script)
-        for _ in range(2):  # bis zu zwei Korrekturversuche (Tafel muss auf den Bildschirm passen)
-            if not problems:
-                break
-            log.info("Merkliste wird nachgebessert: %s", problems)
+        problems = validate(script)
+        attempt = 0
+        while problems and attempt < retries:  # Ablehnungsgrund an das Modell zurückgeben
+            attempt += 1
+            log.info("%s wird nachgebessert (%d/%d): %s", name, attempt, retries, problems)
             previous = json.dumps(script.model_dump(), ensure_ascii=False)
-            script = self._call(user + "\n\nYOUR PREVIOUS ATTEMPT:\n" + previous + "\n\nIt had these problems, fix them "
-                                "(keep the facts, shorten texts or drop the least important item): " + " ".join(problems),
-                                MerklisteScript, system)
-            problems = validate_v3(script)
+            script = self._call(user + "\n\nYOUR PREVIOUS ATTEMPT:\n" + previous + "\n\nIt was rejected for these "
+                                "reasons, fix them (keep the facts, shorten texts or drop the least important item): "
+                                + " ".join(problems), MerklisteScript, system)
+            problems = validate(script)
         if problems:
-            raise RuntimeError("Merkliste ungültig: " + " ".join(problems))
+            raise RuntimeError(f"{name} ungültig nach {attempt} Neuversuchen: " + " ".join(problems))
         return script
 
 
@@ -317,6 +332,11 @@ class SampleScriptWriter:
         from . import sample_data
         from .merkliste import MerklisteScript
         return MerklisteScript.model_validate(sample_data.SAMPLE_V3)
+
+    def write_v4(self, **kw):
+        from . import sample_data
+        from .merkliste import MerklisteScript
+        return MerklisteScript.model_validate(sample_data.SAMPLE_V4)
 
 
 def script_to_json(script: ShortScript) -> str:

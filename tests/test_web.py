@@ -18,6 +18,8 @@ from shorts.web.app import create_app
 from shorts.web.jobs import JobRunner
 from shorts.web.schedule import default_schedule, load_schedule, trigger_for, validate_schedule
 
+pytestmark = pytest.mark.usefixtures("pre_v4_styles")  # Stil-Logik mit v2/v3 (siehe conftest)
+
 PW = "richtig-langes-passwort"
 
 

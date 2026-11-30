@@ -72,3 +72,8 @@ SAMPLE_V3 = {
     "hashtags": ["#rücksendung", "#verbraucher", "#onlineshopping"],
     "background_query": "parcel",
 }
+
+# Stil v4 (fiktiv): wie v3, aber der Hook nennt Geld/Alter/Status
+SAMPLE_V4 = {**SAMPLE_V3,
+             "narration": "Du zahlst bald kein Rückporto mehr. Hier alles auf einen Blick, "
+                          "was sich ab März für dich ändert."}

@@ -1,5 +1,8 @@
+
 """Quellen im Web bearbeitbar und je Stil einschränkbar."""
 from __future__ import annotations
+
+import pytest
 
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -9,6 +12,8 @@ from shorts.config import Settings, load_channels
 from shorts.db import Database, Status
 from shorts.pipeline import Pipeline, RunReport
 from shorts.source_store import allowed_styles, as_dicts, load_sources, save_sources, validate
+
+pytestmark = pytest.mark.usefixtures("pre_v4_styles")  # Stil-Logik mit v2/v3 (siehe conftest)
 from shorts.tts import EspeakTTS
 
 CH = load_channels()["de"]
