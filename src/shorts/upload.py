@@ -78,8 +78,8 @@ def quota_day(now: datetime) -> str:
 
 
 # ------------------------------------------------------------------ Metadaten
-def build_metadata(topic: Topic, channel: ChannelConfig, publish_at: str | None) -> dict:
-    """publish_at=None → sofort öffentlich; sonst privat mit geplanter Veröffentlichung."""
+def build_metadata(topic: Topic, channel: ChannelConfig, publish_at: str | None, private: bool = False) -> dict:
+    """publish_at=None → sofort öffentlich (private=True: privat ohne Termin, Reserve); sonst privat mit Termin."""
     s = topic.script or {}
     hashtags = list(dict.fromkeys(s.get("hashtags", []) + channel.default_hashtags))  # ohne Duplikate
     title = s.get("title", topic.title).replace("<", "").replace(">", "")[:100]
@@ -95,7 +95,7 @@ def build_metadata(topic: Topic, channel: ChannelConfig, publish_at: str | None)
             "defaultAudioLanguage": channel.language,
         },
         "status": {
-            "privacyStatus": "private" if publish_at else "public",
+            "privacyStatus": "private" if publish_at or private else "public",
             **({"publishAt": publish_at} if publish_at else {}),
             "selfDeclaredMadeForKids": False,
             "containsSyntheticMedia": channel.contains_synthetic_media,
@@ -107,9 +107,12 @@ STUDIO_URL = "https://studio.youtube.com/video/{id}/edit"
 WOCHENTAGE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 
 
-def format_upload_line(topic: Topic, title: str, video_id: str, slot: str | None) -> str:
+def format_upload_line(topic: Topic, title: str, video_id: str, slot: str | None, reserve: bool = False) -> str:
     """Telegram-Zeile nach dem Upload: Termin, an dem YouTube das Video automatisch veröffentlicht
     (oder 'sofort öffentlich'), plus Studio-Link als Rückfallebene (ohne API-Audit nicht garantiert)."""
+    if reserve:
+        return (f"#{topic.id} {title}\n🛟 Reserve: privat ohne Termin hochgeladen (Autopilot nutzt es bei einer Lücke)"
+                f"\nStudio: {STUDIO_URL.format(id=video_id)}")
     if slot is None:
         return (f"#{topic.id} {title}\n🌍 sofort öffentlich hochgeladen\n"
                 f"https://youtu.be/{video_id}\nStudio: {STUDIO_URL.format(id=video_id)}")
@@ -296,7 +299,11 @@ def run_uploads(settings: Settings, db: Database, channel: ChannelConfig, *, dry
         style = styles.of_topic(topic)
         fixed = style.fixed_slot(topic)  # Countdown-Folge: an ihren Tag gebunden
         slot = topic.publish_at or fixed
-        if immediate:
+        # Reserve-Video ohne Wunschtermin: privat OHNE Termin hochladen (Autopilot plant es bei einer Lücke ein)
+        hold = topic.reserve == "1" and not slot and not immediate and not publish_at
+        if hold:
+            slot = None
+        elif immediate:
             slot = None
         elif publish_at:
             slot, publish_at = publish_at, None  # Wunschtermin nur für das erste Video
@@ -326,11 +333,12 @@ def run_uploads(settings: Settings, db: Database, channel: ChannelConfig, *, dry
             if "script_json" in style_fields:  # Titel/Beschreibung aus dem neuen Skript
                 from dataclasses import replace as _replace
                 topic = _replace(topic, script_json=style_fields["script_json"])
-        body = build_metadata(topic, channel, slot)
+        body = build_metadata(topic, channel, slot, private=hold)
         if dry_run:
             if slot:
                 taken.add(slot)
-            print(f"[dry-run] #{topic.id} → {slot or 'sofort öffentlich'}  {body['snippet']['title']}")
+            where = "Reserve (privat ohne Termin)" if hold else (slot or "sofort öffentlich")
+            print(f"[dry-run] #{topic.id} → {where}  {body['snippet']['title']}")
             continue
         try:
             video_id = upload_with_retry(youtube, video_path, body, sleep=sleep)
@@ -346,7 +354,7 @@ def run_uploads(settings: Settings, db: Database, channel: ChannelConfig, *, dry
         if slot:
             taken.add(slot)
         db.count_upload(day)
-        extra = {"yt_published_at": to_utc_iso(now)} if slot is None else {}
+        extra = {"yt_published_at": to_utc_iso(now)} if slot is None and not hold else {}
         db.transition(topic.id, Status.HOCHGELADEN, youtube_id=video_id, publish_at=slot, **extra, **style_fields)
         try:
             notes = style.after_upload(db, channel, db.get(topic.id), video_id, youtube)
@@ -354,8 +362,9 @@ def run_uploads(settings: Settings, db: Database, channel: ChannelConfig, *, dry
             log.exception("#%s: Nacharbeit nach dem Upload fehlgeschlagen", topic.id)
             notes = ["⚠️ Nacharbeit nach dem Upload fehlgeschlagen (Log)"]
         print(f"Hochgeladen: #{topic.id} → Video-ID: {video_id}  https://youtu.be/{video_id}  "
-              + ("(sofort öffentlich)" if slot is None else f"(privat, geplant {slot})"), flush=True)
-        done.append(format_upload_line(topic, body["snippet"]["title"], video_id, slot)
+              + ("(Reserve, privat ohne Termin)" if hold else
+                 "(sofort öffentlich)" if slot is None else f"(privat, geplant {slot})"), flush=True)
+        done.append(format_upload_line(topic, body["snippet"]["title"], video_id, slot, reserve=hold)
                     + "".join(f"\n{n}" for n in notes))
 
     if dry_run:

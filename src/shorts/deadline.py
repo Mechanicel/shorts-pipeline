@@ -136,7 +136,8 @@ def planned_stock(publish_ats: list[str], now: datetime) -> Stock:
     return Stock(len(future), len(days), future[-1] if future else None, covered, day)
 
 
-MIN_STOCK_DAYS = 5  # Countdown-Serie: mindestens 5 Tage Vorrat (Auftrag 30.11.2026)
+MIN_STOCK_DAYS = 5      # Warnung ab weniger als 5 Tagen am Stück (Auftrag 30.11.2026)
+TARGET_STOCK_DAYS = 10  # Ziel-Vorrat 10 Tage (Auftrag 06.12.2026)
 
 
 def stock_warning(stock: Stock, min_days: int = MIN_STOCK_DAYS) -> str | None:
@@ -148,15 +149,15 @@ def stock_warning(stock: Stock, min_days: int = MIN_STOCK_DAYS) -> str | None:
     if stock.covered == 0:
         return f"📦 Vorrat knapp: {n} geplant, aber schon {stock.gap_label} erscheint nichts – neue Videos einplanen."
     return (f"📦 Vorrat knapp: {n} geplant, {stock.covered} {'Tag' if stock.covered == 1 else 'Tage'} am Stück "
-            f"abgedeckt, Lücke ab {stock.gap_label} – neue Videos erstellen und freigeben.")
+            f"abgedeckt, Lücke ab {stock.gap_label} – neue Videos erstellen und freigeben (Ziel {TARGET_STOCK_DAYS} Tage).")
 
 
 def stock_summary(stock: Stock) -> str:
     """Für Log/Telegram: ehrlich, wie lange der Vorrat reicht."""
     if not stock.last:
         return "Vorrat: nichts geplant"
-    return (f"Vorrat: {stock.videos} Videos an {stock.days} Tagen geplant, {stock.covered} Tage am Stück abgedeckt, "
-            f"Lücke ab {stock.gap_label}")
+    return (f"Vorrat: {stock.videos} Videos an {stock.days} Tagen geplant, {stock.covered} von {TARGET_STOCK_DAYS} "
+            f"Tagen am Stück abgedeckt, Lücke ab {stock.gap_label}")
 
 
 def utc_now() -> datetime:

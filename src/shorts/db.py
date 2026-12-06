@@ -167,6 +167,7 @@ class Topic:
     cta_b_possible: str | None = None         # "1" = es gab ein passendes Folgevideo (fairer A/B-Vergleich)
     cta_followup_id: str | None = None        # Folgevideo, auf das B verweist
     sources_json: str | None = None           # weitere Quell-URLs (Countdown: amtliche Quellen der Recherche)
+    reserve: str | None = None                # "1" = Reserve-Video: privat ohne Termin hochladen, Autopilot (reserve.py)
 
     @property
     def script(self) -> dict[str, Any] | None:
@@ -200,7 +201,7 @@ class Database:
                              "triage", "triage_score", "style", "yt_viewed_rate", "yt_views_72h",
                              "video_seconds", "yt_deleted_at", "style_pick", "yt_publish_prev",
                              "yt_publish_changed_at", "yt_publish_set_at", "cta_variant", "cta_text",
-                             "cta_b_possible", "cta_followup_id", "sources_json"),
+                             "cta_b_possible", "cta_followup_id", "sources_json", "reserve"),
                   "job_runs": ("result_status", "result_summary")}
         # Alte Einheiten-Zählung (1.600 je Upload) einmalig in Upload-Anzahl übernehmen
         if not self._conn.execute("SELECT 1 FROM upload_counts LIMIT 1").fetchone():

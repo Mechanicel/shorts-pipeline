@@ -41,11 +41,13 @@ class Countdown(InfoTafel):
                      warnings=unverified_items(items, text) + status_warnings(items, data.get("headline", "")))
 
     def render(self, pipe, topic, script, out_dir) -> Path:
-        from ..countdown import apply_countdown
-        if topic.publish_at:  # Zahl/Titel immer aus dem aktuellen Termin
+        from ..countdown import apply_countdown, apply_teaser
+        if topic.publish_at:  # Zahl/Titel immer aus dem aktuellen Termin, Teaser nur mit Folge am nächsten Tag
             script = apply_countdown(script, topic.publish_at)
+            script = apply_teaser(script, pipe.db.planned_topics(topic.channel), topic.id, topic.publish_at)
         if script.get("countdown") is not None:
             script["rendered_countdown"] = script["countdown"]
+            script["rendered_teaser"] = script.get("teaser", "")
             pipe.db.update_fields(topic.id, script_json=json.dumps(script, ensure_ascii=False, indent=2))
         return super().render(pipe, topic, script, out_dir)
 
@@ -53,6 +55,7 @@ class Countdown(InfoTafel):
         s = topic.script or {}
         text = super().review_text(topic, eur_per_usd)
         head = f"🔢 Folge „Noch {s.get('countdown', '?')} Tage“ · Termin {s.get('countdown_date', '?')} 14:00"
+        head += f"\n🔜 Teaser: {s['teaser']}" if s.get("teaser") else "\n🔜 ohne Teaser (morgen keine Folge geplant)"
         return head + "\n" + text.replace("\n(Abo-Haken B wird beim Upload gewählt, wenn ein Folgevideo eingeplant "
                                           "ist.)", "")
 
@@ -69,18 +72,23 @@ class Countdown(InfoTafel):
 
     def prepare_upload(self, db, channel, topic, slot, now: datetime) -> tuple[str, dict]:
         """Zahl passt nicht mehr zum Termin (verschoben) → Zahl, Titel und Video neu rendern, bevor hochgeladen wird."""
-        from ..countdown import apply_countdown, days_left
+        from ..countdown import apply_countdown, apply_teaser, days_left
         from ..merkliste import render_v3
         from ..render import probe_duration
 
         script = topic.script or {}
         fields = {"cta_variant": "A", "cta_text": script.get("cta", ""), "cta_b_possible": "0"}
-        if not slot or days_left(slot) == script.get("rendered_countdown", script.get("countdown")):
+        if not slot:
             return topic.video_path, fields
-        new = apply_countdown(script, slot)
+        new = apply_teaser(apply_countdown(script, slot), db.planned_topics(channel.key), topic.id, slot)
+        same_n = days_left(slot) == script.get("rendered_countdown", script.get("countdown"))
+        same_teaser = new.get("teaser", "") == script.get("rendered_teaser", script.get("teaser", ""))
+        if same_n and same_teaser:
+            return topic.video_path, fields
         new["rendered_countdown"] = new["countdown"]
-        log.info("#%s: Countdown %s → %s (Termin %s) – neu rendern", topic.id, script.get("countdown"),
-                 new["countdown"], slot)
+        new["rendered_teaser"] = new.get("teaser", "")
+        log.info("#%s: Countdown %s → %s, Teaser %r → %r (Termin %s) – neu rendern", topic.id,
+                 script.get("countdown"), new["countdown"], script.get("rendered_teaser"), new["teaser"], slot)
         out_dir = Path(topic.video_path).parent
         audio = Path(topic.audio_path)
         speech = probe_duration(audio)

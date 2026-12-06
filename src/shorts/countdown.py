@@ -54,6 +54,37 @@ def apply_countdown(script: dict, publish_iso: str) -> dict:
             .date().isoformat()}
 
 
+TEASER_TEXT = "Morgen: noch {n} Tage – folgen, damit du nichts verpasst"
+TEASER_WORST = TEASER_TEXT.format(n=30)  # Layout-Prüfung: Teaser muss immer auf die Tafel passen
+
+
+def teaser_text(n_today: int) -> str:
+    """Teaser für die Folge von morgen (N-1). Am 31.12. (N=1) gibt es kein Morgen mehr."""
+    nxt = n_today - 1
+    if nxt < 1:
+        return ""
+    return TEASER_TEXT.format(n=nxt).replace("noch 1 Tage", "noch 1 Tag")
+
+
+def episode_tomorrow(planned: list, topic_id: int, publish_iso: str):
+    """Geplante Countdown-Folge am Tag nach publish_iso (Berlin) oder None. planned = db.planned_topics(channel)."""
+    day = datetime.fromisoformat(publish_iso.replace("Z", "+00:00")).astimezone(BERLIN).date()
+    for t in planned:
+        if t.id == topic_id or t.style_pick != "v4.1" or t.status == "fehler" or not t.publish_at:
+            continue
+        if datetime.fromisoformat(t.publish_at.replace("Z", "+00:00")).astimezone(BERLIN).date() == day + timedelta(1):
+            return t
+    return None
+
+
+def apply_teaser(script: dict, planned: list, topic_id: int, publish_iso: str | None) -> dict:
+    """Teaser nur, wenn morgen eine Folge geplant ist (sonst leer). Ergebnis getrennt auswertbar (script['teaser'])."""
+    nxt = episode_tomorrow(planned, topic_id, publish_iso) if publish_iso else None
+    n = script.get("countdown")
+    text = teaser_text(int(n)) if nxt is not None and n is not None else ""
+    return {**script, "teaser": text, "teaser_next_id": nxt.id if nxt is not None else None}
+
+
 V41_SYSTEM = _sub(V4_SYSTEM, "\nMetadata:\n", """
 Series: this is one episode of the daily series "Noch N Tage bis 2027". The board shows the countdown number in a \
 fixed header – NEVER say the number or "noch … Tage" in the narration. Only use changes that take effect on \
@@ -85,7 +116,7 @@ def validate_v41(s: MerklisteScript) -> list[str]:
     if re.search(r"\bnoch\s+\d+\s+tag|tage?\s+bis\s+2027", s.narration, re.IGNORECASE):
         problems.append("Die Countdown-Zahl darf nicht gesprochen werden.")
     if not problems:
-        problems += layout_problems({**s.model_dump(), "countdown": 31})
+        problems += layout_problems({**s.model_dump(), "countdown": 31, "teaser": TEASER_WORST})
     return problems
 
 

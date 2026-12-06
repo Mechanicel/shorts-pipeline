@@ -53,6 +53,7 @@ MIN_ITEMS, MAX_ITEMS = 3, 6
 MIN_WORDS_V3, MAX_WORDS_V3 = 18, 28
 LIMITS = {"headline": 32, "label": 28, "old_value": 14, "new_value": 16, "note": 40}
 READ_SECONDS = 3.0
+TEASER_SECONDS = 3.0   # Countdown: so lange steht der Teaser am Videoende statt der CTA
 MIN_SECONDS, MAX_SECONDS = 8.0, 12.0
 MIN_FONT = 42
 
@@ -169,10 +170,15 @@ def narration_problems(narration: str) -> list[str]:
     return problems
 
 
+# Angehörigen-Winkel (Auftrag 06.12.2026): „Schick das deiner Mutter/deinem Vater/deinen Eltern …“ ist erlaubt
+_CTA_START = re.compile(r"^schick das (jemandem|deiner mutter|deinem vater|deinen eltern)\b", re.IGNORECASE)
+
+
 def cta_problems(cta: str) -> list[str]:
     problems = []
-    if not cta.lower().startswith("schick das jemandem"):
-        problems.append("CTA muss mit 'Schick das jemandem' beginnen.")
+    if not _CTA_START.match(cta.strip()):
+        problems.append("CTA muss mit 'Schick das jemandem' (oder 'deiner Mutter'/'deinem Vater'/'deinen Eltern') "
+                        "beginnen.")
     if re.search(r"abonn|like|folg", cta, re.IGNORECASE):
         problems.append("CTA darf nicht zum Abonnieren/Liken/Folgen auffordern.")
     return problems
@@ -322,8 +328,14 @@ def layout(script: dict) -> tuple[list[Block], list[str]]:
     cta_lines = _wrap(script.get("cta", ""), _font(FONT_XBOLD, MIN_FONT + 2), inner)
     if len(cta_lines) > 3:
         problems.append("cta braucht mehr als 3 Zeilen.")
-    h = len(cta_lines) * 54
-    blocks.append(Block("cta", y, h, {"lines": cta_lines}))
+    # Countdown-Teaser „Morgen: noch N Tage – folgen …“ ersetzt die CTA auf der letzten Tafel (Videoende);
+    # Platz für die längere der beiden Fassungen reservieren, damit nichts springt
+    teaser_lines = _wrap(script["teaser"], _font(FONT_XBOLD, MIN_FONT + 2), inner) if script.get("teaser") else []
+    if len(teaser_lines) > 3:
+        problems.append("Teaser braucht mehr als 3 Zeilen.")
+    h = max(len(cta_lines), len(teaser_lines)) * 54
+    shown = teaser_lines if script.get("_teaser_phase") and teaser_lines else cta_lines
+    blocks.append(Block("cta", y, h, {"lines": shown}))
     y += h + 14
     blocks.append(Block("source", y, 52, {"text": script.get("source_label", "")}))
     y += 52 + 40
@@ -488,9 +500,14 @@ def render_v3(script: dict, audio: Path, speech: float, hook_end: float, backgro
         bg = background_still(background, out_dir)
         bg.save(out_dir / "bg.png")  # für ein späteres Neu-Rendern (gleicher Hintergrund)
     base = render_board(script, bg, out_dir / f"{board_prefix}.png")
-    windows = highlight_windows(len(script.get("items", [])), max(hook_end, 1.0), total)
+    teaser_from = round(total - TEASER_SECONDS, 2) if script.get("teaser") else None
+    end = teaser_from if teaser_from is not None else total
+    windows = highlight_windows(len(script.get("items", [])), max(hook_end, 1.0), end + (0.6 if teaser_from else 0))
     hl = [(render_board(script, bg, out_dir / f"{board_prefix}_hl{i}.png", highlight=i), a, b)
           for i, a, b in windows]
+    if teaser_from is not None:  # letzte Tafel: Teaser statt CTA bis zum letzten Frame
+        hl.append((render_board({**script, "_teaser_phase": True}, bg, out_dir / f"{board_prefix}_teaser.png"),
+                   teaser_from, total + 1))
     inputs = ["-loop", "1", "-framerate", str(FPS), "-i", str(base.resolve()), "-i", str(audio.resolve())]
     for path, _, _ in hl:
         inputs += ["-loop", "1", "-framerate", str(FPS), "-i", str(path.resolve())]
@@ -524,7 +541,9 @@ def description_v3(script: dict, source_url: str, credit: str | None) -> str:
         change = f"{it['old_value']} → {it['new_value']}" if it.get("old_value") else it.get("new_value", "")
         note = f" ({it['note']})" if it.get("note") else ""
         lines.append(f"{STATUS_EMOJI.get(it.get('status'), '•')} {it.get('label')}: {change}{note} – {it.get('status')}")
-    lines += ["", f"Quelle: {source_url}"] + ([credit] if credit else []) + ["",
+    sources = list(dict.fromkeys([source_url] + list(script.get("sources") or [])))
+    lines += ["", *(["Quellen:", *sources] if len(sources) > 1 else [f"Quelle: {source_url}"])] \
+        + ([credit] if credit else []) + ["",
               "Alle Angaben ohne Gewähr, Stand bei Veröffentlichung."]
     return "\n".join(lines)
 

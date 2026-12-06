@@ -180,16 +180,34 @@ def cmd_check_public(args, settings) -> int:
     from .deadline import planned_stock, stock_summary, stock_warning, utc_now
     from .publiccheck import run_check
 
+    from .reserve import reserve_candidates, reserve_warning, run_autopilot
+    from .result import ERROR, OK, report
+
     db = _db(settings, False)
     rc = cmd_sync(args, settings, db=db)
     if args.id:  # zusätzliche IDs (nicht in der DB) wie bisher von außen prüfen
         run_check(db, args.channel, args.id)
+    if not args.no_autopilot:  # Lücke heute → Reserve-Video einplanen (Auftrag 06.12.2026)
+        try:
+            ap = run_autopilot(settings, db, get_channel(args.channel), utc_now())
+            log.info(ap.message)
+            if ap.acted or not ap.ok:
+                report(OK if ap.ok else ERROR, ap.message.lstrip("🛟 "))
+        except Exception as exc:
+            log.exception("Reserve-Autopilot abgebrochen")
+            notify(settings, f"🛟 [{args.channel}] Reserve-Autopilot abgebrochen: {type(exc).__name__}: {exc}")
     stock = planned_stock(db.planned_publish_times(args.channel), utc_now())
     if warning := stock_warning(stock):
         log.warning(warning)
         notify(settings, f"[{args.channel}] {warning}")
     else:
         log.info(stock_summary(stock))
+    reserve = reserve_candidates(db, args.channel, utc_now())
+    if warning := reserve_warning(reserve):
+        log.warning(warning)
+        notify(settings, f"[{args.channel}] {warning}")
+    else:
+        log.info("Reserve: %d Videos (%s)", len(reserve), ", ".join(f"#{t.id}" for t in reserve))
     _fetch_analytics(settings, db, args.channel)  # täglich mit der Sichtbarkeitsprüfung; Fehler stoppen nichts
     return rc
 
@@ -288,6 +306,49 @@ def cmd_countdown(args, settings) -> int:
     return 0
 
 
+def cmd_reserve(args, settings) -> int:
+    """Reserve: zeitloses Thema mit amtlicher Quelle anlegen (add, Stil v4, ohne Termin) oder auflisten (list)."""
+    from datetime import datetime, timezone
+
+    from json import dumps as _json_dumps
+
+    from .reserve import RESERVE_MIN, reserve_candidates
+    from .result import OK, WARN, report
+    from .sources import fetch_article
+
+    db, channel = _db(settings, False), get_channel(args.channel)
+    if args.action == "list":
+        cands = reserve_candidates(db, channel.key, datetime.now(timezone.utc))
+        for t in cands:
+            where = "privat ohne Termin" if t.status == Status.HOCHGELADEN else "freigegeben, nicht hochgeladen"
+            flag = "Reserve" if t.reserve == "1" else "alt"
+            print(f"#{t.id:<5} {flag:<7} {where:<31} {(t.script or {}).get('title', t.title)[:70]}")
+        queued = [t for t in db.recent_topics([Status.NEU, Status.SKRIPT, Status.VIDEO, Status.WARTET], 500, channel.key)
+                  if t.reserve == "1"]
+        for t in queued:
+            print(f"#{t.id:<5} Reserve in Arbeit ({t.status}) {(t.script or {}).get('title', t.title)[:70]}")
+        report(OK if len(cands) >= RESERVE_MIN else WARN,
+               f"{len(cands)} einsatzbereite Reserve-Videos (Minimum {RESERVE_MIN}), {len(queued)} in Arbeit")
+        return 0
+    if not args.urls:
+        raise ValueError("Mindestens eine amtliche Quelle (URL) angeben")
+    parts = []
+    for i, url in enumerate(args.urls, 1):
+        art = fetch_article(url)
+        if len(art.text) < (300 if i == 1 else 80):
+            raise ValueError(f"Quelle {url}: kaum Text extrahiert ({len(art.text)} Zeichen) – andere URL nehmen")
+        parts.append(f"[Quelle {i}: {url}]\n{art.text}")
+        print(f"Quelle {i}: {len(art.text)} Zeichen  {url}")
+    tid = db.add_topic(channel.key, args.urls[0], args.source or "Reserve-Recherche", args.title, summary=args.title,
+                       published_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    if tid is None:
+        raise ValueError(f"URL schon als Thema vorhanden: {args.urls[0]}")
+    db.update_fields(tid, source_text="\n\n".join(parts), style_pick="v4", reserve="1",
+                     sources_json=_json_dumps(args.urls[1:]), triage="ok: Reserve-Recherche", triage_score="5")
+    report(OK, f"Reserve-Thema #{tid} angelegt (v4, ohne Termin) – Skript per import-script, dann render --ids {tid}")
+    return 0
+
+
 def cmd_import_script(args, settings) -> int:
     """Skript, das außerhalb der Pipeline geschrieben wurde (z. B. in einer Claude-Code-Sitzung über das Abo),
     mit denselben Prüfungen übernehmen: Regeln/Hook/Layout (Fehler → nicht übernommen), Belege und Zahlen gegen den
@@ -308,7 +369,8 @@ def cmd_import_script(args, settings) -> int:
     style_key = topic.style_pick or "v4"
     if style_key not in ("v4", "v4.1"):
         raise ValueError(f"Import nur für v4/v4.1, nicht {style_key}")
-    merk = MerklisteScript.model_validate(_json.loads(Path(args.file).read_text(encoding="utf-8")))
+    raw = _json.loads(Path(args.file).read_text(encoding="utf-8"))
+    merk = MerklisteScript.model_validate(raw)
     if merk.discard or not merk.list_possible:
         raise ValueError("Skript ist als verworfen/nicht listenfähig markiert – nichts zu übernehmen")
     problems = validate_v41(merk) if style_key == "v4.1" else validate_v4(merk)
@@ -319,6 +381,10 @@ def cmd_import_script(args, settings) -> int:
         return 1
     data = (script_json_v41(merk, topic.publish_at, loads_sources(topic.sources_json)) if style_key == "v4.1"
             else script_json_v4(merk))
+    if raw.get("variant") in ("zeile",):  # „Finde deine Zeile“ – getrennt auswertbar (analytics.countdown_summary)
+        data["variant"] = raw["variant"]
+    if topic.sources_json and style_key == "v4":  # Reserve/v4: weitere Quellen in die Beschreibung
+        data["sources"] = loads_sources(topic.sources_json)
     items = data["items"]
     warnings = unverified_items(items, topic.source_text or "") + status_warnings(items, data.get("headline", ""))
     covered = [(t.id, t.script or {"title": t.title}) for t in db.covered_topics(topic.channel) if t.id != topic.id]
@@ -735,8 +801,14 @@ def main(argv: list[str] | None = None) -> int:
                     help="Timer-Lauf: bei von Google gemeldeter Sperre bis zum Reset überspringen")
     sp.add_argument("--sofort", action="store_true",
                     help="alle Videos dieses Laufs sofort öffentlich hochladen (ohne Termin)")
-    sp = add("check-public", cmd_check_public, "YouTube-Abgleich + Vorrat + Analytics (täglich)")
+    sp = add("check-public", cmd_check_public, "YouTube-Abgleich + Reserve-Autopilot + Vorrat + Analytics (täglich)")
     sp.add_argument("--id", action="append", default=[], help="zusätzliche YouTube-Video-ID")
+    sp.add_argument("--no-autopilot", action="store_true", help="Lücke heute NICHT mit einem Reserve-Video füllen")
+    sp = add("reserve", cmd_reserve, "Reserve: zeitloses Thema mit Quelle anlegen (add) oder auflisten (list)")
+    sp.add_argument("action", choices=["add", "list"])
+    sp.add_argument("--title", default="", help="Arbeitstitel (add)")
+    sp.add_argument("--source", default="", help="Quellenname (add)")
+    sp.add_argument("urls", nargs="*", help="amtliche Quellen (add), die erste ist die Hauptquelle")
     sp = add("topics", cmd_topics, "offene Themen neu bewerten (Vorauswahl 55+), nichts erzeugen")
     sp.add_argument("--collect", action="store_true", help="vorher neue Meldungen aus den Quellen holen")
     sp.add_argument("--show", type=int, default=30, help="so viele Themen ausgeben")

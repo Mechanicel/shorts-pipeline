@@ -291,7 +291,8 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
     @app.get("/")
     def heute(request: Request, msg: str = "", err: str = ""):
         from ..costs import total as cost_total
-        from ..deadline import planned_stock, stock_warning
+        from ..deadline import MIN_STOCK_DAYS, TARGET_STOCK_DAYS, planned_stock, stock_warning
+        from ..reserve import reserve_candidates, reserve_warning
 
         d = db()
         channel = current(request)
@@ -309,10 +310,14 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
                 deadline_warnings.append((t, f"{dl.kind} {dl.day:%d.%m.} – zum Veröffentlichen fast zu spät"))
         block = upload_status(s, d, now)["block"]
         kept = set(d.get_setting(f"style_kept_{channel.key}") or [])
+        reserve = reserve_candidates(d, channel.key, now)
+        # Telegram-Texte ohne führendes Emoji (Web: keine Emojis, docs/ui/DESIGN.md)
+        stock_text = " ".join(w.lstrip("📦🛟 ") for w in (stock_warning(stock), reserve_warning(reserve)) if w) or None
         attention = needs_attention(d.by_status(Status.FEHLER, channel.key), deadline_warnings,
-                                    stock_warning(stock), block["text"] if block else None,
+                                    stock_text, block["text"] if block else None,
                                     old_style_videos(d, channel.key, kept))
         return page(request, "heute.html", msg=msg, err=err, attention=attention, stock=stock,
+                    stock_min=MIN_STOCK_DAYS, stock_target=TARGET_STOCK_DAYS, reserve_n=len(reserve),
                     waiting_n=len(ctx["waiting"]), views7=views_last_days(d, 7, channel=channel.key),
                     cost_month=d.costs_since(month_start, channel.key), style_choices=style_choices(),
                     active_styles=styles.active_keys(d, channel.key, s.style_mode), avg_video=avg_video, eur=s.eur_per_usd,
