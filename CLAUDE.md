@@ -52,10 +52,11 @@ eigenen Quellen → neuer Eintrag in `config/channels.yaml`, eigene `credentials
 | `planning.py` | Termin je Video prüfen/setzen (Zukunft ≥ 15 min, nie gleiche Minute; Warnung außerhalb Fenster 10–17, zweites Video am Tag, Frist, Countdown-Zahl), ↑/↓-Nachbarn, **Verwerfen** (Status verworfen, Termin frei, Thema gesperrt; privat auf YouTube nur mit Bestätigung löschen, öffentlich nie) |
 | `infotafel.py` | **Stil v4** (ersetzt v2/v3): v3-Tafel 12–13 s, Hook „du“ + Alter/Status/Geld (`hook_target`), 3 Neuversuche, Abo-Haken A/B (`choose_cta`, B nur mit eingeplantem Folgevideo ≤ 7 Tage) |
 | `countdown.py` | **Stil v4.1 „Countdown bis 2027“**: Serienkopf „Noch N Tage“ in der Safe Zone, N aus dem Termin (Berlin), Titel-Präfix, Beschreibung mit Quellen + „Keine Rechtsberatung“; Folgen per `countdown add` mit amtlichen URLs, nie automatisch (`Style.auto=False`) |
+| `reserve.py` | **Reserve + Autopilot:** Reserve = freigegeben ohne Termin (hochgeladen-privat oder nicht hochgeladen), nie Countdown. Täglich 12:00 (check-public): heute nichts geplant/erschienen → erstes Reserve-Video auf 14:00, sonst nächste volle Stunde bis 17:00, Telegram-Info. Warnung unter 2 Reserve-Videos. `reserve add` legt Thema mit `reserve='1'` an → Upload privat ohne Termin |
 | `actions.py` | Freigeben/Ablehnen/`regenerate` für Bot, CLI und Web (entfernt alte Telegram-Buttons) |
 | `publiccheck.py` | `check-public`: Sichtbarkeit von außen (oEmbed + playabilityStatus) |
 | `web/` | Webinterface (FastAPI, Port 8080, Dienst `web`): Seiten Heute · Freigabe · Videos · Statistik · Recherche · Jobs · Einstellungen (je eine Aufgabe), **Kanal pro Anfrage** (Cookie `kanal`, Umschalter oben links ab 2 Kanälen, `current(request)` statt festem Kanal, ein Scheduler je Kanal), `views.py` = testbare Aufbereitung (Reiter, Zeitleiste, Klartext-Fehler, SVG-Diagramm), Passwort beim ersten Start (scrypt), Login-Sperre; **Zeitplan** (APScheduler, `schedule_<kanal>` in `app_settings`) startet CLI-Jobs als Subprozess (`job_runs`, Logs in `data/logs/`). **Design: `docs/ui/DESIGN.md` verbindlich** |
-| `__main__.py` | CLI: `pipeline [--dry-run] [--limit N] [--style v4] [--ids 1,2]`, `collect`, `topics [--collect]`, `status`, `upload [--sofort] [--only ID]`, `check-public`, `sync`, `reschedule <id> 'JJJJ-MM-TT HH:MM'`, `swap a b`, `discard <id> [--confirm-id]`, `countdown add|list|move`, `import-script <id> <json>`, `render --ids`, `research`, `regenerate <id>`, `retry`, `auth-check`, `refresh-dates`, `bot`, `web`; flock auf `data/job.lock` |
+| `__main__.py` | CLI: `pipeline [--dry-run] [--limit N] [--style v4] [--ids 1,2]`, `collect`, `topics [--collect]`, `status`, `upload [--sofort] [--only ID]`, `check-public`, `sync`, `reschedule <id> 'JJJJ-MM-TT HH:MM'`, `swap a b`, `discard <id> [--confirm-id]`, `countdown add|list|move`, `reserve add|list`, `import-script <id> <json>`, `render --ids`, `research`, `regenerate <id>`, `retry`, `auth-check`, `refresh-dates`, `bot`, `web`; flock auf `data/job.lock` |
 
 Status: `neu → skript → video → wartet_auf_freigabe → freigegeben → hochgeladen`; Nebenwege `verworfen`
 (Claude/zu kurz/veraltet >21 Tage), `abgelehnt` (Betreiber), `fehler` (retrybar via `retry`).
@@ -127,6 +128,13 @@ docker compose up -d bot
 - Verbraucherzentrale hat kein RSS → `type: html` mit `link_pattern` (Startseite, eher Ratgeber als News).
 - Bundesregierung-Feeds: `/service/rss/breg-de/<id>/feed.xml` (1151246 Artikel, 1151244 Pressemitteilungen).
 - feedparser liefert UTC-`struct_time` → `calendar.timegm`, nicht `mktime` (Container-TZ ist Berlin).
+
+## Stand (2026-12-06)
+Vorrat: Ziel 10 Tage, Warnung unter 5. Reserve-Autopilot + Reserve-Warnung (mind. 2) in `reserve.py`.
+Countdown-Teaser „Morgen: noch N-1 Tage – folgen, damit du nichts verpasst“ ersetzt in den letzten 3 s die CTA,
+nur wenn morgen eine Folge geplant ist (`script.teaser`, Statistik trennt mit/ohne). Tafel mit Serienkopf fasst
+3 Punkte. CTA darf „Schick das deiner Mutter/deinem Vater/deinen Eltern“ lauten. Folgen 25–19 (07.–13.12.) =
+#4380–#4386, Reserve neu #4387 (Pflegegrad-Frist), #4388 (Notvertretung Ehegatten). Details: `docs/STATUS.md`.
 
 ## Stand (2026-11-30)
 **Abgleich:** YouTube ist die Wahrheit (`ytsync.py`, stündlich). Öffentliche Videos sind nie Termine/Slots/Vorrat.

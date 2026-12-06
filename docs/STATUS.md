@@ -2,6 +2,24 @@
 
 Stand: 30.11.2026 (Nachtrag oben), Basisbericht vom 25.11.2026. Kanal: „Was ändert sich für dich?“ (DE).
 
+## Nachtrag 06.12.2026
+
+| Thema | Stand |
+|---|---|
+| Leerer Tag 06.12. | Telegram-Warnung kam an. #4070 (Rentenreform) per API auf 06.12. 17:00 gesetzt, per videos.list bestätigt |
+| #4 | DB und YouTube einig „öffentlich“ (Log seit 25.11.); kein Abgleichfehler gefunden |
+| Vorrat | Ziel 10 Tage, Warnung weiter unter 5 Tagen; Kachel „Heute“: „x von 10 Tagen · Reserve n“ |
+| **Reserve-Autopilot** (`reserve.py`) | täglich 12:00 mit check-public: heute nichts geplant und nichts erschienen → erstes freigegebenes Reserve-Video auf heute 14:00, sonst nächste volle Stunde bis 17:00 (umplanen per API bzw. Upload mit Termin), Telegram-Info. Abschalten: `check-public --no-autopilot` |
+| Reserve-Warnung | unter 2 einsatzbereiten Reserve-Videos (ohne Countdown, Frist nicht vorbei). `reserve list` zeigt den Bestand |
+| Neue Reserve-Themen | `reserve add --title … URL…` (v4, `reserve='1'`) → Skript per `import-script` → nach Freigabe privat ohne Termin hochgeladen |
+| **Countdown-Teaser** | „Morgen: noch N-1 Tage – folgen, damit du nichts verpasst“ ersetzt in den letzten 3 s die CTA (eigener Block passte nicht in die Safe Zone). Nur wenn morgen eine Folge geplant ist; beim Upload neu gerendert, falls sich das geändert hat. Auswertung „mit/ohne Teaser“ unter Statistik |
+| „Finde deine Zeile“ | ohne Umbau als Variante `zeile` (Besteuerungsanteil: 2026 / 2027 / schon in Rente). Volle Jahrgangstabelle fehlt: keine amtliche Seite mit extrahierbarer Tabelle |
+| Folgen 25–19 | #4380 Zuzahlungen · #4381 Besteuerungsanteil (Zeile) · #4382 Zahnersatz · #4383 CO2-Preis 55–65 € (BGBl I Nr. 359) · #4384 Führerschein 2002–2004 bis 19.01.2027 · #4385 Bonusheft · #4386 Zusatzbeitrag/Sonderkündigung. Teaser bei 07.–12.12., nicht bei 13.12. |
+| Reserve neu | #4387 Pflegegrad: 25 Arbeitstage, sonst 70 €/Woche (BMG) · #4388 Notvertretungsrecht Ehegatten (VZ, § 1358 BGB) |
+| Kosten | Recherche und Skripte in Claude Code (Abo), kein Anthropic-API-Aufruf; TTS 9 Videos zusammen 0,023 USD (0,23–0,30 Cent je Video) |
+| Verworfen (Recherche) | Rundfunkbeitrag, Wohngeld, Pflegereform (nicht beschlossen), Kfz-Typklassen (nur GDV), Aktivrente (keine Änderung 1.1.), EM-Hinzuverdienst/Betriebsrenten-Freibetrag 2027 (keine amtliche Seite mit Zahl) |
+| Offen | Folgen ab 14.12. (Noch 18); 14./15.12. für Ziel 10 Tage |
+
 ## Nachtrag 30.11.2026
 
 | Thema | Stand |
