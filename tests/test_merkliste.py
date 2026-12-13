@@ -30,7 +30,7 @@ def test_beispiel_merkliste_ist_gueltig() -> None:
 
 
 def test_textlaengen_und_anzahl() -> None:
-    s = MerklisteScript.model_validate(v3(headline="X" * 33))
+    s = MerklisteScript.model_validate(v3(headline="X" * 49))
     assert any("headline" in p for p in text_limit_problems(s))
     items = v3()["items"]
     items[0]["label"] = "L" * 29

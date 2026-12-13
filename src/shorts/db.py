@@ -88,6 +88,22 @@ CREATE TABLE IF NOT EXISTS topics (
     UNIQUE(channel, url)
 );
 CREATE INDEX IF NOT EXISTS idx_topics_status ON topics(channel, status);
+CREATE TABLE IF NOT EXISTS yt_replies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel TEXT NOT NULL,
+    topic_id INTEGER,
+    video_id TEXT NOT NULL,
+    comment_id TEXT NOT NULL UNIQUE,
+    author TEXT,
+    text TEXT,
+    draft TEXT,
+    status TEXT NOT NULL,             -- entwurf | gesendet | verworfen | uebersprungen | fehler
+    cost_usd REAL DEFAULT 0,
+    telegram_message_id INTEGER,
+    reply_id TEXT,
+    created_at TEXT NOT NULL,
+    sent_at TEXT
+);
 CREATE TABLE IF NOT EXISTS app_settings (
     key      TEXT PRIMARY KEY,
     value    TEXT NOT NULL          -- JSON
@@ -168,6 +184,12 @@ class Topic:
     cta_followup_id: str | None = None        # Folgevideo, auf das B verweist
     sources_json: str | None = None           # weitere Quell-URLs (Countdown: amtliche Quellen der Recherche)
     reserve: str | None = None                # "1" = Reserve-Video: privat ohne Termin hochladen, Autopilot (reserve.py)
+    score: str | None = None                  # Themen-Score 0–100 (scoring.py), vorhergesagt vor dem Skript
+    score_json: str | None = None             # Einzelwerte + Abzüge + Begründung
+    cta_kind: str | None = None               # letzte Tafel: "frage" | "teilen" (A/B ab 14.12.2026)
+    pin_comment: str | None = None            # Frage, die nach Veröffentlichung als erster Kommentar gepostet wird
+    pin_comment_id: str | None = None         # YouTube-ID des geposteten Kommentars
+    pin_posted_at: str | None = None
 
     @property
     def script(self) -> dict[str, Any] | None:
@@ -201,7 +223,8 @@ class Database:
                              "triage", "triage_score", "style", "yt_viewed_rate", "yt_views_72h",
                              "video_seconds", "yt_deleted_at", "style_pick", "yt_publish_prev",
                              "yt_publish_changed_at", "yt_publish_set_at", "cta_variant", "cta_text",
-                             "cta_b_possible", "cta_followup_id", "sources_json", "reserve"),
+                             "cta_b_possible", "cta_followup_id", "sources_json", "reserve", "score", "score_json",
+                             "cta_kind", "pin_comment", "pin_comment_id", "pin_posted_at"),
                   "job_runs": ("result_status", "result_summary")}
         # Alte Einheiten-Zählung (1.600 je Upload) einmalig in Upload-Anzahl übernehmen
         if not self._conn.execute("SELECT 1 FROM upload_counts LIMIT 1").fetchone():

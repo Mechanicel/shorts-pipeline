@@ -269,10 +269,18 @@ def safe_sync(db: Database, channel: ChannelConfig, **kw) -> SyncResult | None:
     try:
         res = sync_channel(db, channel, **kw)
         log.info("YouTube-Abgleich: %s", res.summary())
-        return res
     except Exception:
         log.exception("YouTube-Abgleich fehlgeschlagen")
         return None
+    if "client" not in kw:  # Tests mit Fake-Client posten nichts
+        try:  # Frage-Kommentar automatisch, sobald ein Video öffentlich ist (Auftrag 13.12.2026)
+            from .comments import post_question_comments
+            from .config import Settings
+            for line in post_question_comments(db, Settings(), channel):
+                log.info("Kommentare: %s", line)
+        except Exception:
+            log.exception("Frage-Kommentare fehlgeschlagen")
+    return res
 
 
 # ------------------------------------------------------------------ Termin ändern (videos.update)

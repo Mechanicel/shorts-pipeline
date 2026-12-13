@@ -53,11 +53,13 @@ eigenen Quellen → neuer Eintrag in `config/channels.yaml`, eigene `credentials
 | `infotafel.py` | **Stil v4** (ersetzt v2/v3): v3-Tafel 12–13 s, Hook „du“ + Alter/Status/Geld (`hook_target`), 3 Neuversuche, Abo-Haken A/B (`choose_cta`, B nur mit eingeplantem Folgevideo ≤ 7 Tage) |
 | `countdown.py` | **Stil v4.1 „Countdown bis 2027“**: Serienkopf „Noch N Tage“ in der Safe Zone, N aus dem Termin (Berlin), Titel-Präfix, Beschreibung mit Quellen + „Keine Rechtsberatung“; Folgen per `countdown add` mit amtlichen URLs, nie automatisch (`Style.auto=False`) |
 | `reserve.py` | **Reserve + Autopilot:** Reserve = freigegeben ohne Termin (hochgeladen-privat oder nicht hochgeladen), nie Countdown. Täglich 12:00 (check-public): heute nichts geplant/erschienen → erstes Reserve-Video auf 14:00, sonst nächste volle Stunde bis 17:00, Telegram-Info. Warnung unter 2 Reserve-Videos. `reserve add` legt Thema mit `reserve='1'` an → Upload privat ohne Termin |
+| `scoring.py` | **Themen-Score 0–100** (seit 13.12.): Reibung ×4, Kommentar ×4, Hook ×3, Zielgruppe ×3, Einsatz ×2, Verständlichkeit ×2, Teilbarkeit ×1; −15 gleiches Themenfeld in 7 Tagen; Dublette 60 Tage/kein Stichtag → raus. `topics.score`/`score_json`, CLI `score set ID 5555534 --penalty 15`, Themenliste sortiert danach, /statistik: Score ↔ angesehen und Kommentare je 1.000, Regression ab 30 Videos (nur Vorschlag) |
+| `comments.py` | **Kommentare** (seit 13.12.): Frage `topics.pin_comment` (Teil der Freigabe) wird automatisch gepostet, sobald das Video öffentlich ist (stündlicher Abgleich, check-public), Telegram-Link zum **Anheften von Hand** (API kann nicht anheften). Antwort-Entwürfe täglich mit Haiku, harte Grenze 1 €/Monat, Telegram-Buttons Senden/Verwerfen (`rs:`/`rx:` im Bot), Modus `comments mode auto|freigabe`. Braucht Scope `youtube.force-ssl` |
 | `actions.py` | Freigeben/Ablehnen/`regenerate` für Bot, CLI und Web (entfernt alte Telegram-Buttons) |
 | `publiccheck.py` | `check-public`: Sichtbarkeit von außen (oEmbed + playabilityStatus) |
 | `web/` | Webinterface (FastAPI, Port 8080, Dienst `web`): Seiten Heute · Freigabe · Videos · Statistik · Recherche · Jobs · Einstellungen (je eine Aufgabe), **Kanal pro Anfrage** (Cookie `kanal`, Umschalter oben links ab 2 Kanälen, `current(request)` statt festem Kanal, ein Scheduler je Kanal), `views.py` = testbare Aufbereitung (Reiter, Zeitleiste, Klartext-Fehler, SVG-Diagramm), Passwort beim ersten Start (scrypt), Login-Sperre; **Zeitplan** (APScheduler, `schedule_<kanal>` in `app_settings`) startet CLI-Jobs als Subprozess (`job_runs`, Logs in `data/logs/`). **Design: `docs/ui/DESIGN.md` verbindlich** |
-| `longform.py` | **Langvideo 16:9** (~10 min) aus Kapitel-Skript (YAML in `data/longform/<name>/script.yaml`, gitignored): Pixabay-Fotos/-Clips (24-h-Cache, Drossel), OpenAI-TTS je Einstellung (Tempo 1,15), Satzgrenzen per Stille-Erkennung → satzgenaue Einblendungen (Typen big/compare/rows/calc/list/title/hero/broll), Kapitel-Chip + Fortschritt, Render-Cache nach Ebenen-Inhalt, −14 LUFS, SRT, Kapitelmarken, Thumbnail. `--assemble`, `--upload 'JJJJ-MM-TT HH:MM'` (privat + Thumbnail; Untertitel brauchen Scope `youtube.force-ssl`). Erstes Video 08.12. (`GQgroEtdJEE`) |
-| `__main__.py` | CLI: `pipeline [--dry-run] [--limit N] [--style v4] [--ids 1,2]`, `collect`, `topics [--collect]`, `status`, `upload [--sofort] [--only ID]`, `check-public`, `sync`, `reschedule <id> 'JJJJ-MM-TT HH:MM'`, `swap a b`, `discard <id> [--confirm-id]`, `countdown add|list|move`, `reserve add|list`, `import-script <id> <json>`, `render --ids`, `research`, `regenerate <id>`, `retry`, `auth-check`, `refresh-dates`, `bot`, `web`; flock auf `data/job.lock` |
+| `longform.py` | **Langvideo 16:9** (~10 min) aus Kapitel-Skript (YAML in `data/longform/<name>/script.yaml`, gitignored): Pixabay-Fotos/-Clips (24-h-Cache, Drossel), OpenAI-TTS je Einstellung (Tempo 1,15), Satzgrenzen per Stille-Erkennung → satzgenaue Einblendungen (Typen big/compare/rows/calc/list/title/hero/broll), Kapitel-Chip + Fortschritt, Render-Cache nach Ebenen-Inhalt, −14 LUFS, SRT, Kapitelmarken, Thumbnail. `--assemble`, `--upload 'JJJJ-MM-TT HH:MM'` (privat + Thumbnail; Untertitel brauchen Scope `youtube.force-ssl`), Thumbnail-Text per `thumbnail_text` im Skript. Erstes Video 08.12. (`GQgroEtdJEE`) |
+| `__main__.py` | CLI: `pipeline [--dry-run] [--limit N] [--style v4] [--ids 1,2]`, `collect`, `topics [--collect]`, `status`, `upload [--sofort] [--only ID]`, `check-public`, `sync`, `reschedule <id> 'JJJJ-MM-TT HH:MM'`, `swap a b`, `discard <id> [--confirm-id]`, `score set|list`, `comments post|replies|mode|set`, `countdown add|list|move`, `reserve add|list`, `import-script <id> <json>`, `render --ids`, `research`, `regenerate <id>`, `retry`, `auth-check`, `refresh-dates`, `bot`, `web`; flock auf `data/job.lock` |
 
 Status: `neu → skript → video → wartet_auf_freigabe → freigegeben → hochgeladen`; Nebenwege `verworfen`
 (Claude/zu kurz/veraltet >21 Tage), `abgelehnt` (Betreiber), `fehler` (retrybar via `retry`).
@@ -129,6 +131,17 @@ docker compose up -d bot
 - Verbraucherzentrale hat kein RSS → `type: html` mit `link_pattern` (Startseite, eher Ratgeber als News).
 - Bundesregierung-Feeds: `/service/rss/breg-de/<id>/feed.xml` (1151246 Artikel, 1151244 Pressemitteilungen).
 - feedparser liefert UTC-`struct_time` → `calendar.timegm`, nicht `mktime` (Container-TZ ist Berlin).
+
+## Stand (2026-12-13)
+Analyse: Top = Konflikt-Themen (Rentenreform 49 %, 12× geteilt), Flop = brave Service-Themen (Bonusheft 16 %). Teaser
+schadet (27 % vs. 36 %) → **Teaser aus** (`TEASER_ENABLED`). Ziel jetzt: **Kommentare**. Format: Hook = Kopfzeile groß
+oben (bis 48 Zeichen, 3 Zeilen), Countdown-Zahl/Serienname nur als kleines Badge (`script.badge`), letzte Tafel A/B
+Frage („Gerecht oder nicht? Schreib's in die Kommentare“) vs. Teilen (`topics.cta_kind`), Frage-Kommentar je Video.
+Zuspitzen ja, aber jede Aussage quellengedeckt, „geplant“ bleibt „geplant“. Rentenreform: Stand nach Kompromiss
+08.12. maßgeblich (Kabinett erst 2027), Serien-Videos brauchen neutrale Hauptquelle (ZDF, tagesschau, BReg, BMAS,
+Bundestag), vorwärts/gegen-hartz nur zusätzlich. Woche 14.–21.12.: #4389–#4398 (Score in DB), Serie „Rentenreform im
+Detail“ Mo–Do 11:00, Langvideo `data/longform/rentenreform/`. `reserve add --at` = Serien-Video mit festem Termin.
+Details: `docs/STATUS.md`, Kandidaten-Tabelle `docs/research/kandidaten-2026-12-14.md`.
 
 ## Stand (2026-12-06)
 Vorrat: Ziel 10 Tage, Warnung unter 5. Reserve-Autopilot + Reserve-Warnung (mind. 2) in `reserve.py`.

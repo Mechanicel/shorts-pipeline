@@ -109,7 +109,18 @@ class ReviewBot:
         query = update.callback_query
         if query is None or not self._authorized(update):
             return
-        parsed = parse_callback(query.data or "")
+        data = query.data or ""
+        if data[:3] in ("rs:", "rx:") and data[3:].isdigit():  # Antwort-Entwurf senden/verwerfen (comments.py)
+            from .comments import handle_reply_button
+            from .config import get_channel
+            row = self.db._conn.execute("SELECT channel FROM yt_replies WHERE id=?", (int(data[3:]),)).fetchone()
+            label = (handle_reply_button(self.db, self.s, get_channel(row["channel"]), data[:2], int(data[3:]))
+                     if row else "Unbekannter Entwurf")
+            await query.answer(label[:60])
+            if query.message:
+                await query.edit_message_text(f"{query.message.text}\n\n{label}", disable_web_page_preview=True)
+            return
+        parsed = parse_callback(data)
         if parsed is None:
             await query.answer("Unbekannte Aktion")
             return

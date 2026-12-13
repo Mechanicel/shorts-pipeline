@@ -45,7 +45,11 @@ class InfoTafel(Merkliste):
         from ..merkliste import render_v3
         from ..render import probe_duration
 
+        from ..merkliste import cta_kind
         script = topic.script or {}
+        if script.get("cta_ab"):  # Frage/Teilen-Test seit 14.12.2026: kein Abo-Haken B, Tafel bleibt wie freigegeben
+            return topic.video_path, {"cta_variant": "A", "cta_text": script.get("cta", ""), "cta_b_possible": "0",
+                                      "cta_kind": cta_kind(script.get("cta", ""))}
         slot_iso = slot or now.strftime("%Y-%m-%dT%H:%M:%SZ")
         choice = choose_cta(script, db.planned_topics(channel.key), topic.id, slot_iso, db.cta_counts(channel.key))
         fields = {"cta_variant": choice.variant, "cta_text": choice.text,

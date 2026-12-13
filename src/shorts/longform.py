@@ -608,7 +608,13 @@ def write_srt(shots: list[Shot], offsets: list[float], path: Path) -> None:
                     encoding="utf-8")
 
 
-def thumbnail(photo: str | None, path: Path) -> None:
+THUMB_DEFAULT = {"pill": "AB 1. JANUAR", "big": "2027", "lines": ["Das ändert sich", "für Rentner"],
+                 "badge": "+ Checkliste"}
+
+
+def thumbnail(photo: str | None, path: Path, text: dict | None = None) -> None:
+    """Thumbnail 1280×720; Texte aus `thumbnail_text` im Skript (pill, big, lines, badge), sonst Rentner-2027-Text."""
+    tx = {**THUMB_DEFAULT, **(text or {})}
     tw, th = 1280, 720
     img = Image.new("RGB", (tw, th), NAVY)
     if photo:
@@ -625,15 +631,16 @@ def thumbnail(photo: str | None, path: Path) -> None:
         img.paste(navy, (tw - 760, 0), grad)
     d = ImageDraw.Draw(img)
     f_p = font(F_XB, 40)
-    d.rounded_rectangle((60, 60, 60 + f_p.getlength("AB 1. JANUAR") + 56, 128), 34, fill=YELLOW)
-    d.text((88, 94), "AB 1. JANUAR", font=f_p, fill=NAVY, anchor="lm")
-    d.text((50, 150), "2027", font=font(F_BLACK, 250), fill=YELLOW, anchor="la")
-    d.text((62, 445), "Das ändert sich", font=font(F_BLACK, 76), fill=WHITE, anchor="la")
-    d.text((62, 530), "für Rentner", font=font(F_BLACK, 76), fill=WHITE, anchor="la")
-    f_b = font(F_XB, 36)
-    lab = "+ Checkliste"
-    d.rounded_rectangle((62, 635, 62 + f_b.getlength(lab) + 44, 690), 12, fill=WHITE)
-    d.text((84, 663), lab, font=f_b, fill=NAVY, anchor="lm")
+    d.rounded_rectangle((60, 60, 60 + f_p.getlength(tx["pill"]) + 56, 128), 34, fill=YELLOW)
+    d.text((88, 94), tx["pill"], font=f_p, fill=NAVY, anchor="lm")
+    d.text((50, 150), tx["big"], font=_fit(tx["big"], F_BLACK, 250, 120, 1180), fill=YELLOW, anchor="la")
+    for i, line in enumerate(tx["lines"][:2]):
+        d.text((62, 445 + i * 85), line, font=_fit(line, F_BLACK, 76, 48, 1150), fill=WHITE, anchor="la")
+    if tx.get("badge"):
+        f_b = font(F_XB, 36)
+        lab = tx["badge"]
+        d.rounded_rectangle((62, 635, 62 + f_b.getlength(lab) + 44, 690), 12, fill=WHITE)
+        d.text((84, 663), lab, font=f_b, fill=NAVY, anchor="lm")
     img.save(path, quality=95)
 
 
@@ -796,7 +803,8 @@ def main() -> None:
                       for k in ("photo_credit", "video_credit") if m.get(k)})
     (wdir / "chapters.txt").write_text("\n".join(chap_lines) + "\n", encoding="utf-8")
     (wdir / "credits.txt").write_text("\n".join(credits) + "\n", encoding="utf-8")
-    thumbnail(media.get(doc.get("thumbnail_bg", "seniors"), {}).get("photo"), wdir / "thumbnail.jpg")
+    thumbnail(media.get(doc.get("thumbnail_bg", "seniors"), {}).get("photo"), wdir / "thumbnail.jpg",
+              doc.get("thumbnail_text"))
     log.info("fertig: %s (%.1f s)", final, probe_duration(final))
 
 

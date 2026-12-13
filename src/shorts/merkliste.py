@@ -51,7 +51,7 @@ STATUS_TEXT = {"in Kraft": WHITE, "beschlossen": WHITE, "Entwurf": NAVY, "geplan
 
 MIN_ITEMS, MAX_ITEMS = 3, 6
 MIN_WORDS_V3, MAX_WORDS_V3 = 18, 28
-LIMITS = {"headline": 32, "label": 28, "old_value": 14, "new_value": 16, "note": 40}
+LIMITS = {"headline": 48, "label": 28, "old_value": 14, "new_value": 16, "note": 40}
 READ_SECONDS = 3.0
 TEASER_SECONDS = 3.0   # Countdown: so lange steht der Teaser am Videoende statt der CTA
 MIN_SECONDS, MAX_SECONDS = 8.0, 12.0
@@ -174,11 +174,17 @@ def narration_problems(narration: str) -> list[str]:
 _CTA_START = re.compile(r"^schick das (jemandem|deiner mutter|deinem vater|deinen eltern)\b", re.IGNORECASE)
 
 
+def cta_kind(cta: str) -> str:
+    """A/B der letzten Tafel (Auftrag 13.12.2026): "teilen" („Schick das …“) oder "frage" (Kommentar-Frage)."""
+    return "teilen" if _CTA_START.match(cta.strip()) else "frage"
+
+
 def cta_problems(cta: str) -> list[str]:
     problems = []
-    if not _CTA_START.match(cta.strip()):
+    if not _CTA_START.match(cta.strip()) and not ("?" in cta or re.search(r"kommentar", cta, re.IGNORECASE)):
         problems.append("CTA muss mit 'Schick das jemandem' (oder 'deiner Mutter'/'deinem Vater'/'deinen Eltern') "
-                        "beginnen.")
+                        "beginnen oder eine Frage an die Zuschauer sein ('Gerecht oder nicht? Schreib's in die "
+                        "Kommentare').")
     if re.search(r"abonn|like|folg", cta, re.IGNORECASE):
         problems.append("CTA darf nicht zum Abonnieren/Liken/Folgen auffordern.")
     return problems
@@ -232,13 +238,21 @@ ICON_COL = 96
 # Countdown-Serie (v4.1): YouTube-Safe-Zone oben 8 %, rechts 140 px, unten 25 % frei + Serienkopf „Noch N Tage“
 SAFE_BOTTOM = int(H * 0.75)               # 1440
 SAFE_X1 = W - 140                         # 940
-COUNTDOWN_H = 230                         # Höhe des Serienkopfs (inkl. Abstand)
+BADGE_H = 104                             # kleines Badge „NOCH 17 TAGE BIS 2027“ / Serienname (inkl. Abstand)
+
+
+def badge_text(script: dict) -> str:
+    """Kleines Badge über dem Hook (seit 14.12.2026 statt des großen Serienkopfs): Countdown oder Serie."""
+    if script.get("countdown") is not None:
+        n = int(script["countdown"])
+        return "NOCH 1 TAG BIS 2027" if n == 1 else f"NOCH {n} TAGE BIS 2027"
+    return (script.get("badge") or "").upper()
 
 
 def geometry(script: dict) -> tuple[int, int, int]:
-    """(unterer Rand, rechter Textrand, Kopfhöhe) – Countdown-Folgen nutzen die strengere Safe Zone."""
-    if script.get("countdown") is not None:
-        return SAFE_BOTTOM, SAFE_X1, COUNTDOWN_H
+    """(unterer Rand, rechter Textrand, Kopfhöhe) – Videos mit Badge (Countdown, Serie) nutzen die Safe Zone."""
+    if badge_text(script):
+        return SAFE_BOTTOM, SAFE_X1, BADGE_H
     return BOTTOM, CONTENT_X1, 0
 
 
@@ -284,14 +298,16 @@ def layout(script: dict) -> tuple[list[Block], list[str]]:
     blocks: list[Block] = []
     bottom, x1, header = geometry(script)
     if header:
-        blocks.append(Block("countdown", TOP + 34, header - 40, {"n": int(script["countdown"])}))
+        blocks.append(Block("badge", TOP + 40, 64, {"text": badge_text(script)}))
     y = TOP + 50 + header
     inner = x1 - CONTENT_X0
 
-    head = _fit_size(script.get("headline", "").upper(), FONT_BLACK, 68, inner, 1) or \
-        _fit_size(script.get("headline", "").upper(), FONT_BLACK, 60, inner, 2)
+    # Kopfzeile = Hook: groß und oben (ab Frame 0 lesbar), bis 3 Zeilen
+    text = script.get("headline", "").upper()
+    head = (_fit_size(text, FONT_BLACK, 76, inner, 2) or _fit_size(text, FONT_BLACK, 66, inner, 3)
+            or _fit_size(text, FONT_BLACK, 56, inner, 3))
     if head is None:
-        problems.append("headline passt nicht in 2 Zeilen (min. 42 px).")
+        problems.append("headline passt nicht in 3 Zeilen (min. 56 px).")
         head = (MIN_FONT, [script.get("headline", "").upper()])
     h = len(head[1]) * int(head[0] * 1.15)
     blocks.append(Block("headline", y, h, {"size": head[0], "lines": head[1]}))
@@ -384,6 +400,15 @@ def background_still(video: Path | None, out_dir: Path) -> Image.Image:
     return Image.blend(img, dark, 0.55)
 
 
+def _draw_badge(d: ImageDraw.ImageDraw, b: Block) -> None:
+    """Kleines gelbes Badge (Countdown-Zahl bzw. Serienname) – bleibt erkennbar, ohne den Hook zu verdrängen."""
+    f = _font(FONT_XBOLD, 38)
+    w = f.getlength(b.data["text"]) + 48
+    x0 = CONTENT_X0
+    d.rounded_rectangle([x0, b.y, x0 + w, b.y + b.h], radius=b.h // 2, fill=YELLOW + (255,))
+    d.text((x0 + w / 2, b.y + b.h / 2), b.data["text"], font=f, fill=NAVY, anchor="mm")
+
+
 def _draw_countdown(d: ImageDraw.ImageDraw, b: Block) -> None:
     """Serienkopf „NOCH 31 TAGE BIS 2027“: gelber Block, Zahl riesig – fester Look, im Feed sofort erkennbar.
     Lesereihenfolge: NOCH (klein, über der Zahl) · 31 · TAGE / BIS 2027 (rechts daneben)."""
@@ -411,7 +436,9 @@ def render_board(script: dict, background: Image.Image, out: Path, highlight: in
     d.rounded_rectangle([PANEL_X0, TOP, PANEL_X1, TOP + 14], radius=7, fill=YELLOW + (255,))
     icon_font = _font(ICON_FONT, 60)
     for b in blocks:
-        if b.kind == "countdown":
+        if b.kind == "badge":
+            _draw_badge(d, b)
+        elif b.kind == "countdown":
             _draw_countdown(d, b)
         elif b.kind == "headline":
             f = _font(FONT_BLACK, b.data["size"])

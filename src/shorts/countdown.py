@@ -77,8 +77,14 @@ def episode_tomorrow(planned: list, topic_id: int, publish_iso: str):
     return None
 
 
+TEASER_ENABLED = False  # Auftrag 13.12.2026: Teaser raus (27 % angesehen mit vs. 36 % ohne, weniger Abos)
+
+
 def apply_teaser(script: dict, planned: list, topic_id: int, publish_iso: str | None) -> dict:
-    """Teaser nur, wenn morgen eine Folge geplant ist (sonst leer). Ergebnis getrennt auswertbar (script['teaser'])."""
+    """Teaser nur, wenn morgen eine Folge geplant ist (sonst leer). Ergebnis getrennt auswertbar (script['teaser']).
+    Seit 13.12.2026 abgeschaltet (TEASER_ENABLED) – Funktion bleibt für die Auswertung alter Folgen."""
+    if not TEASER_ENABLED:
+        return {**script, "teaser": "", "teaser_next_id": None}
     nxt = episode_tomorrow(planned, topic_id, publish_iso) if publish_iso else None
     n = script.get("countdown")
     text = teaser_text(int(n)) if nxt is not None and n is not None else ""
@@ -87,7 +93,7 @@ def apply_teaser(script: dict, planned: list, topic_id: int, publish_iso: str | 
 
 V41_SYSTEM = _sub(V4_SYSTEM, "\nMetadata:\n", """
 Series: this is one episode of the daily series "Noch N Tage bis 2027". The board shows the countdown number in a \
-fixed header – NEVER say the number or "noch … Tage" in the narration. Only use changes that take effect on \
+small badge – NEVER say the number or "noch … Tage" in the narration. Only use changes that take effect on \
 1 January 2027 (or on a fixed date in 2027) or deadlines that must be met by 31 December 2026; otherwise discard \
 with discard_reason starting "Kein Countdown-Thema". Keep it to 3–4 items so the board fits the safe zone.
 
@@ -116,7 +122,8 @@ def validate_v41(s: MerklisteScript) -> list[str]:
     if re.search(r"\bnoch\s+\d+\s+tag|tage?\s+bis\s+2027", s.narration, re.IGNORECASE):
         problems.append("Die Countdown-Zahl darf nicht gesprochen werden.")
     if not problems:
-        problems += layout_problems({**s.model_dump(), "countdown": 31, "teaser": TEASER_WORST})
+        problems += layout_problems({**s.model_dump(), "countdown": 31,
+                                     **({"teaser": TEASER_WORST} if TEASER_ENABLED else {})})
     return problems
 
 

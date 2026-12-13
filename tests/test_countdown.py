@@ -12,7 +12,7 @@ from shorts.config import Settings, load_channels
 from shorts.countdown import (V41_SYSTEM, apply_countdown, compose_title, days_left, description_v41, slot_for,
                               validate_v41)
 from shorts.db import Database, Status
-from shorts.merkliste import MerklisteScript, layout_problems
+from shorts.merkliste import MerklisteScript, layout, layout_problems
 from shorts.ytsync import RescheduleError, countdown_mismatch, reschedule
 
 NOW = datetime(2026, 11, 30, 21, 0, tzinfo=timezone.utc)
@@ -45,10 +45,14 @@ def test_prompt_und_pruefung() -> None:
     assert any("Präfix" in p for p in validate_v41(prefixed))
 
 
-def test_safe_zone_engt_tafel_ein() -> None:
+def test_safe_zone_mit_kleinem_badge() -> None:
+    """Seit 14.12.2026: Countdown-Zahl nur als kleines Badge – 4 Punkte passen, die Safe Zone begrenzt trotzdem."""
     four = {**sample_data.SAMPLE_V4}
-    assert layout_problems(four) == []                         # normale v4-Tafel: 4 Punkte passen
-    assert layout_problems({**four, "countdown": 29})          # mit Serienkopf + Safe Zone nicht mehr
+    assert layout_problems(four) == []
+    blocks, problems = layout({**four, "countdown": 29})
+    assert problems == [] and blocks[0].kind == "badge" and blocks[0].data["text"] == "NOCH 29 TAGE BIS 2027"
+    six = {**four, "countdown": 29, "items": [dict(four["items"][0], note="eine lange Notiz für zwei Zeilen hier")] * 6}
+    assert layout_problems(six)                                # zu viel für die Safe Zone
 
 
 def test_beschreibung_mit_quellen_und_hinweis() -> None:

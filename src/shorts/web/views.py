@@ -299,11 +299,16 @@ def topic_rows(db: Database, channel: str) -> list[TopicRow]:
             score = int(t.triage_score) if t.triage_score else None
         except ValueError:
             score = None
+        from ..scoring import short_values
+        topic_score = int(t.score) if (t.score or "").isdigit() else None
         out.append(TopicRow(t, score, triage[3:].strip() if triage.startswith("ok") else "noch nicht eingeschätzt",
                             fmt_dt(t.published_at, False) if t.published_at else "ohne Datum",
-                            "v4.1" if t.style_pick == "v4.1" else ""))
+                            "v4.1" if t.style_pick == "v4.1" else "",
+                            {"topic_score": topic_score, "values": short_values(t)}))
     out.sort(key=lambda r: r.topic.published_at or "", reverse=True)  # innerhalb gleicher Priorität neueste zuerst
     out.sort(key=lambda r: -(r.score or 0))
+    # Themen-Score 0–100 (seit 13.12.2026) entscheidet; Themen ohne Score dahinter nach Vorauswahl-Priorität
+    out.sort(key=lambda r: -(r.extra["topic_score"] if r.extra["topic_score"] is not None else -1))
     return out
 
 

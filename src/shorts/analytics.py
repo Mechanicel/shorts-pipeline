@@ -171,6 +171,22 @@ def cta_comparison(db: Database, channel: str, stats: dict[int, dict]) -> list[d
     return [{"variant": k, **group_summary(v, stats)} for k, v in groups.items()]
 
 
+def cta_kind_comparison(db: Database, channel: str, stats: dict[int, dict]) -> list[dict]:
+    """Letzte Tafel A/B seit 14.12.2026: Frage-CTA („Gerecht oder nicht? …“) gegen Teilen-CTA („Schick das …“)."""
+    groups: dict[str, list] = {"A · Frage": [], "B · Teilen": []}
+    for t in db.by_status(Status.HOCHGELADEN, channel):
+        if t.yt_visibility == "öffentlich" and t.cta_kind in ("frage", "teilen"):
+            groups["A · Frage" if t.cta_kind == "frage" else "B · Teilen"].append(t)
+    out = []
+    for k, v in groups.items():
+        g = group_summary(v, stats)
+        views = sum(stats[t.id]["views"] or 0 for t in v if t.id in stats)
+        comments = sum(stats[t.id]["comments"] or 0 for t in v if t.id in stats)
+        g["comments_per_1000"] = comments / views * 1000 if views else None
+        out.append({"variant": k, **g})
+    return out
+
+
 def countdown_summary(db: Database, channel: str, stats: dict[int, dict]) -> dict | None:
     """Countdown-Serie (v4.1): Kennzahlen + Variante (Zeile/Merkliste) und Teaser ja/nein (noch nicht gebaut)."""
     eps = [t for t in db.by_status(Status.HOCHGELADEN, channel)

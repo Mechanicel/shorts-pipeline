@@ -33,7 +33,18 @@ def test_teaser_text_und_letzter_tag() -> None:
     assert teaser_text(1) == ""
 
 
-def test_teaser_nur_mit_folge_am_naechsten_tag() -> None:
+def test_teaser_abgeschaltet() -> None:
+    """Auftrag 13.12.2026: Teaser raus – auch mit Folge am nächsten Tag bleibt er leer."""
+    db = _db()
+    today = _add(db, "a", Status.SKRIPT, style_pick="v4.1", publish_at=slot_for(date(2026, 12, 7)))
+    _add(db, "b", Status.NEU, style_pick="v4.1", publish_at=slot_for(date(2026, 12, 8)))
+    script = apply_countdown({"title": "X"}, slot_for(date(2026, 12, 7)))
+    assert apply_teaser(script, db.planned_topics("de"), today, slot_for(date(2026, 12, 7)))["teaser"] == ""
+
+
+def test_teaser_nur_mit_folge_am_naechsten_tag(monkeypatch) -> None:
+    import shorts.countdown as cd
+    monkeypatch.setattr(cd, "TEASER_ENABLED", True)
     db = _db()
     today = _add(db, "a", Status.SKRIPT, style_pick="v4.1", publish_at=slot_for(date(2026, 12, 7)))
     script = apply_countdown({"title": "X"}, slot_for(date(2026, 12, 7)))

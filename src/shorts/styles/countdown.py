@@ -55,7 +55,6 @@ class Countdown(InfoTafel):
         s = topic.script or {}
         text = super().review_text(topic, eur_per_usd)
         head = f"🔢 Folge „Noch {s.get('countdown', '?')} Tage“ · Termin {s.get('countdown_date', '?')} 14:00"
-        head += f"\n🔜 Teaser: {s['teaser']}" if s.get("teaser") else "\n🔜 ohne Teaser (morgen keine Folge geplant)"
         return head + "\n" + text.replace("\n(Abo-Haken B wird beim Upload gewählt, wenn ein Folgevideo eingeplant "
                                           "ist.)", "")
 
@@ -77,7 +76,9 @@ class Countdown(InfoTafel):
         from ..render import probe_duration
 
         script = topic.script or {}
-        fields = {"cta_variant": "A", "cta_text": script.get("cta", ""), "cta_b_possible": "0"}
+        from ..merkliste import cta_kind
+        fields = {"cta_variant": "A", "cta_text": script.get("cta", ""), "cta_b_possible": "0",
+                  "cta_kind": cta_kind(script.get("cta", ""))}
         if not slot:
             return topic.video_path, fields
         new = apply_teaser(apply_countdown(script, slot), db.planned_topics(channel.key), topic.id, slot)

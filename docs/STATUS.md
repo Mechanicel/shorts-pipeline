@@ -2,6 +2,22 @@
 
 Stand: 30.11.2026 (Nachtrag oben), Basisbericht vom 25.11.2026. Kanal: „Was ändert sich für dich?“ (DE).
 
+## Nachtrag 13.12.2026
+
+| Thema | Stand |
+|---|---|
+| Analyse | Konflikt schlägt Service: Rentenreform 49 % angesehen, 12× geteilt; Bonusheft 16 %, Zuzahlungen 19 %. Teaser 27 % vs. 36 % ohne → abgeschaltet. Countdown-Zahl hilft Neuzuschauern nicht → nur noch kleines Badge |
+| Themen-Score | `scoring.py`, 22 Kandidaten recherchiert und bewertet (`docs/research/kandidaten-2026-12-14.md`), Score + Einzelwerte in `topics.score`/`score_json`, Themenliste sortiert danach, Kalibrierung auf /statistik (Regression ab 30 Videos) |
+| Format | Hook als große Kopfzeile oben, Badge „NOCH N TAGE BIS 2027“ bzw. „RENTENREFORM IM DETAIL n/4“, letzte Tafel Frage oder Teilen (`cta_kind`), Frage-Kommentar je Video in der Freigabe |
+| Kommentare | `comments.py`: Frage wird nach Veröffentlichung automatisch gepostet + Telegram-Link zum Anheften; Antwort-Entwürfe täglich (Haiku, max. 1 €/Monat), Senden nur per Button (Modus umschaltbar). `auth_youtube.py` mit Scope `youtube.force-ssl` – Token holt der Betreiber |
+| Quellenprüfung Rentenreform | Kabinett auf 2027 verschoben (ZDF 08.12.). Bestätigt neutral nach 08.12.: Vorsprung 45 J. 2 → 1 Jahr bis 2047, Kapitalrente 1.1.2028. Nur vorwärts: ALG-Streichung „vom Tisch“, Abschläge 0,4 % → Videos dazu gestrichen. 64 statt 63: ZDF 28.11. + vorwärts 08.12. |
+| Woche 14.–21.12. | Mo 11 #4390 (45 J.), 14 #3561 Handwerker · Di 11 #4391 Kapitalrente, 14 #4389 F17 Regelalter · Mi 11 #4392 Minijob, 14 #4395 F16 45 J. Zeile · Do 11 #4393 64 statt 63, 14 #4396 F15 Porto (Genehmigung steht aus) · Fr 11 #4394 Pflege-Zuschlag Ehepartner · Sa 14 #4397 F13 Pflegebeitrag Kinderlose · So 14 #4398 F12 Pflegegrad. F18, F14, F11 ohne Thema ≥ 65 → Reserve |
+| Verworfen | Grundsicherung-Nullrunde (keine Bundestag/BMAS-Quelle mit 563 €), Abschläge 0,4 % und ALG (keine neutrale Bestätigung nach 08.12.), Wohngeld, Aktivrente, Frühstart (Dublette #1), Rentenbeitrag (Dublette #12) |
+| Reserve | #3535 Balkonkraftwerk zurück in die Reserve (F17 vor Mo 12:00 freigegeben), Termin per API entfernt und bestätigt. Reserve: #3535, #4095, #4387, #4388 |
+| Langvideo | „Rentenreform: Die großen Verlierer“ (`data/longform/rentenreform/`), ca. 10 min, zugespitzt, alle Zahlen mit Quelle und Status |
+| Kosten | Recherche/Skripte in Claude Code (Abo); TTS 10 Shorts zusammen ca. 2,5 Cent |
+| Offen | Pflege-Videos (#4394, #4397, #4398) nach Bundesrat 18.12. prüfen, sonst Reserve; Porto (#4396) vor 17.12. auf Genehmigung prüfen; #4070-Update-Text (ZDF bestätigt die ALG-Aussage nicht) |
+
 ## Nachtrag 06.12.2026
 
 | Thema | Stand |

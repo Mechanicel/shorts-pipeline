@@ -209,7 +209,63 @@ def cmd_check_public(args, settings) -> int:
     else:
         log.info("Reserve: %d Videos (%s)", len(reserve), ", ".join(f"#{t.id}" for t in reserve))
     _fetch_analytics(settings, db, args.channel)  # täglich mit der Sichtbarkeitsprüfung; Fehler stoppen nichts
+    _comments_daily(settings, db, get_channel(args.channel))
     return rc
+
+
+def _comments_daily(settings, db, channel) -> None:
+    """Frage-Kommentare nachholen + Antwort-Entwürfe (Auftrag 13.12.2026). Fehler stoppen nichts."""
+    from .comments import MissingCommentScope, post_question_comments, run_replies
+    try:
+        for line in post_question_comments(db, settings, channel):
+            log.info("Kommentare: %s", line)
+        log.info("Antworten: %s", run_replies(db, settings, channel))
+    except MissingCommentScope as exc:
+        log.info("Kommentare übersprungen: %s", exc)
+    except Exception:
+        log.exception("Kommentare/Antworten fehlgeschlagen")
+
+
+def cmd_score(args, settings) -> int:
+    """Themen-Score setzen (Recherche in der Sitzung) oder anzeigen: score set ID 5555534 [--penalty 15] [--reason …]."""
+    from . import scoring
+    from .result import OK, report
+
+    db = _db(settings, False)
+    if args.action == "set":
+        values = scoring.parse_values(args.values)
+        score = scoring.save(db, args.topic_id, values, args.penalty, args.reason, args.excluded)
+        report(OK, f"#{args.topic_id}: Score {score} ({args.values}, Abzug {args.penalty})")
+        return 0
+    rows = [t for t in db.by_status(Status.NEU, args.channel) + db.by_status(Status.WARTET, args.channel)
+            + db.by_status(Status.FREIGEGEBEN, args.channel) + db.by_status(Status.HOCHGELADEN, args.channel) if t.score]
+    for t in sorted(rows, key=lambda t: -int(t.score)):
+        print(f"{t.score:>3}  {scoring.short_values(t):<13}  #{t.id:<5} {t.status:<20} {(t.script or {}).get('title', t.title)[:70]}")
+    report(OK, f"{len(rows)} Themen mit Score")
+    return 0
+
+
+def cmd_comments(args, settings) -> int:
+    """Kommentare: post (fällige Fragen posten), replies (Antwort-Entwürfe), mode auto|freigabe, set ID 'Frage'."""
+    from .comments import post_question_comments, replies_mode, run_replies
+    from .result import OK, report
+
+    db, channel = _db(settings, False), get_channel(args.channel)
+    if args.action == "post":
+        lines = post_question_comments(db, settings, channel)
+        report(OK, "; ".join(lines) or "Keine fälligen Frage-Kommentare")
+    elif args.action == "replies":
+        report(OK, run_replies(db, settings, channel))
+    elif args.action == "mode":
+        if args.value in ("auto", "freigabe"):
+            db.set_setting(f"replies_mode_{channel.key}", args.value)
+        report(OK, f"Antworten: Modus {replies_mode(db, channel.key)}")
+    elif args.action == "set":
+        if not args.topic_id or not args.value:
+            raise ValueError("comments set --topic-id ID 'Frage-Text'")
+        db.update_fields(args.topic_id, pin_comment=args.value.strip(), pin_comment_id=None, pin_posted_at=None)
+        report(OK, f"#{args.topic_id}: Frage-Kommentar gesetzt (wird gepostet, sobald öffentlich)")
+    return 0
 
 
 def cmd_reschedule(args, settings) -> int:
@@ -343,6 +399,13 @@ def cmd_reserve(args, settings) -> int:
                        published_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     if tid is None:
         raise ValueError(f"URL schon als Thema vorhanden: {args.urls[0]}")
+    if args.at:  # Serien-Video mit festem Termin (z. B. „Rentenreform im Detail“, Mo–Fr 11:00) statt Reserve
+        from .upload import parse_publish_at
+        slot = parse_publish_at(args.at, datetime.now(timezone.utc))
+        db.update_fields(tid, source_text="\n\n".join(parts), style_pick="v4", publish_at=slot,
+                         sources_json=_json_dumps(args.urls[1:]), triage="ok: Serien-Recherche", triage_score="5")
+        report(OK, f"Thema #{tid} angelegt (v4, Termin {args.at}) – Skript per import-script, dann render --ids {tid}")
+        return 0
     db.update_fields(tid, source_text="\n\n".join(parts), style_pick="v4", reserve="1",
                      sources_json=_json_dumps(args.urls[1:]), triage="ok: Reserve-Recherche", triage_score="5")
     report(OK, f"Reserve-Thema #{tid} angelegt (v4, ohne Termin) – Skript per import-script, dann render --ids {tid}")
@@ -385,6 +448,15 @@ def cmd_import_script(args, settings) -> int:
         data["variant"] = raw["variant"]
     if topic.sources_json and style_key == "v4":  # Reserve/v4: weitere Quellen in die Beschreibung
         data["sources"] = loads_sources(topic.sources_json)
+    # Auftrag 13.12.2026: letzte Tafel A/B (Frage/Teilen), angehefteter Kommentar, Serien-Badge
+    from .merkliste import cta_kind
+    data["cta_ab"] = True
+    data["cta_kind"] = cta_kind(merk.cta)
+    for key in ("pin_comment", "badge", "series"):
+        if raw.get(key):
+            data[key] = raw[key]
+    if not data.get("pin_comment"):
+        raise ValueError("pin_comment fehlt (Frage für den angehefteten Kommentar, Auftrag 13.12.2026)")
     items = data["items"]
     warnings = unverified_items(items, topic.source_text or "") + status_warnings(items, data.get("headline", ""))
     covered = [(t.id, t.script or {"title": t.title}) for t in db.covered_topics(topic.channel) if t.id != topic.id]
@@ -396,7 +468,8 @@ def cmd_import_script(args, settings) -> int:
     from . import styles
     style = styles.get(style_key)
     db.transition(topic.id, Status.SKRIPT, script_json=_json.dumps(data, ensure_ascii=False, indent=2),
-                  note="\n⚠️ ".join(warnings), style=style.db_value)
+                  note="\n⚠️ ".join(warnings), style=style.db_value, cta_kind=data["cta_kind"],
+                  pin_comment=data["pin_comment"])
     for w in warnings:
         print("  Hinweis:", w)
     report(OK, f"#{topic.id} übernommen ({style.label}): {data['title']}")
@@ -801,6 +874,18 @@ def main(argv: list[str] | None = None) -> int:
                     help="Timer-Lauf: bei von Google gemeldeter Sperre bis zum Reset überspringen")
     sp.add_argument("--sofort", action="store_true",
                     help="alle Videos dieses Laufs sofort öffentlich hochladen (ohne Termin)")
+    sp = add("score", cmd_score, "Themen-Score (0–100) setzen oder auflisten")
+    sp.add_argument("action", choices=["set", "list"])
+    sp.add_argument("topic_id", type=int, nargs="?")
+    sp.add_argument("values", nargs="?", default="", help="7 Werte 0–5: Reibung Kommentar Hook Zielgruppe Einsatz "
+                                                            "Verständlichkeit Teilbarkeit, z. B. 5555534")
+    sp.add_argument("--penalty", type=int, default=0, help="Abzug, z. B. 15 (Themenfeld in den letzten 7 Tagen)")
+    sp.add_argument("--reason", default="")
+    sp.add_argument("--excluded", default="", help="Grund, warum das Thema trotz Score raus ist")
+    sp = add("comments", cmd_comments, "Frage-Kommentare posten, Antwort-Entwürfe, Modus auto/freigabe")
+    sp.add_argument("action", choices=["post", "replies", "mode", "set"])
+    sp.add_argument("value", nargs="?", default="", help="mode: auto|freigabe · set: Frage-Text")
+    sp.add_argument("--topic-id", type=int, help="set: Thema")
     sp = add("check-public", cmd_check_public, "YouTube-Abgleich + Reserve-Autopilot + Vorrat + Analytics (täglich)")
     sp.add_argument("--id", action="append", default=[], help="zusätzliche YouTube-Video-ID")
     sp.add_argument("--no-autopilot", action="store_true", help="Lücke heute NICHT mit einem Reserve-Video füllen")
@@ -808,6 +893,7 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("action", choices=["add", "list"])
     sp.add_argument("--title", default="", help="Arbeitstitel (add)")
     sp.add_argument("--source", default="", help="Quellenname (add)")
+    sp.add_argument("--at", default="", help="fester Termin 'JJJJ-MM-TT HH:MM' (Berlin) statt Reserve, z. B. Serie")
     sp.add_argument("urls", nargs="*", help="amtliche Quellen (add), die erste ist die Hauptquelle")
     sp = add("topics", cmd_topics, "offene Themen neu bewerten (Vorauswahl 55+), nichts erzeugen")
     sp.add_argument("--collect", action="store_true", help="vorher neue Meldungen aus den Quellen holen")

@@ -90,7 +90,11 @@ class Merkliste(Style):
             note = f" ({it['note']})" if it.get("note") else ""
             lines.append(f"{STATUS_EMOJI.get(it.get('status'), '•')} {it.get('label')}: {change}{note} "
                          f"[{it.get('status')}]\n   „{it.get('evidence', '')}“")
-        lines += ["", f"📣 {s.get('cta', '')}", f"Hintergrund: {s.get('background_query', '')}"]
+        kind = {"frage": "Frage", "teilen": "Teilen"}.get(s.get("cta_kind", ""), "")
+        lines += ["", f"📣 {s.get('cta', '')}" + (f" [{kind}]" if kind else ""),
+                  f"Hintergrund: {s.get('background_query', '')}"]
+        if s.get("pin_comment"):
+            lines.append(f"💬 Erster Kommentar (wird nach Veröffentlichung gepostet): {s['pin_comment']}")
         if dl := deadline_of(s, date.today()):
             lines.append(f"⏰ {dl.kind} {dl.day:%d.%m.%Y} – spätestens {dl.latest_publish_day:%d.%m.} veröffentlichen")
         warnings = status_warnings(s.get("items", []), s.get("headline", ""))

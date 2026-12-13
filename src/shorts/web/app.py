@@ -390,7 +390,10 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
             row["avg_subs"], row["with_subs"], row["avg_comments"] = g["avg_subs"], g["with_subs"], g["avg_comments"]
         points = [(parse_iso(r.topic.yt_published_at or r.topic.publish_at), float(r.viewed_rate), r.style,
                    (r.topic.script or {}).get("title", r.topic.title)) for r in public if r.viewed_rate]
+        from ..analytics import cta_kind_comparison
+        from ..scoring import calibration
         return page(request, "statistik.html", msg=msg, err=err, styles=styles, style_labels=STYLE_LONG,
+                    calib=calibration(d, channel.key, stats), cta_kind=cta_kind_comparison(d, channel.key, stats),
                     cta=cta_comparison(d, channel.key, stats), countdown=countdown_summary(d, channel.key, stats),
                     chart=Markup(scatter_svg([p for p in points if p[0]])), style_colors=STYLE_COLORS,
                     missing=[r for r in public if not r.viewed_rate], n_points=len(points))

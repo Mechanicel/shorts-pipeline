@@ -47,8 +47,41 @@
   <h2>Countdown 2027 (v4.1)</h2>
   {% if countdown %}
   {{ group_table([dict(countdown.all, variant="Alle Folgen")] + countdown.variants + countdown.teaser, "Gruppe") }}
-  <p class="muted" style="margin-top:8px">Variante „Finde deine Zeile“ und der Teaser kommen später; bis dahin sind alle Folgen Merkliste ohne Teaser</p>
+  <p class="muted" style="margin-top:8px">Teaser seit 13.12.2026 abgeschaltet (27 % mit gegen 36 % ohne)</p>
   {% else %}<div class="card"><p class="muted" style="margin:0">Noch keine Folge öffentlich</p></div>{% endif %}
+</div>
+
+<div class="section">
+  <h2>Themen-Score: Vorhersage gegen Ergebnis</h2>
+  <div class="table-card"><table>
+    <thead><tr><th>Video</th><th class="num" style="width:80px">Score</th><th style="width:130px">R K H Z E V T</th><th class="num" style="width:140px">Angesehen</th><th class="num" style="width:180px">Kommentare je 1.000 Aufrufe</th></tr></thead>
+    <tbody>{% for p in calib.points %}<tr>
+      <td data-label="Video"><a class="rowlink" href="/videos/{{ p.topic_id }}">#{{ p.topic_id }} {{ p.title }}</a></td>
+      <td class="num" data-label="Score">{{ p.score }}</td>
+      <td data-label="Einzelwerte" style="font-variant-numeric:tabular-nums">{% for c in calib.criteria %}{{ p.values.get(c[0], "–") }} {% endfor %}</td>
+      <td class="num" data-label="Angesehen">{{ ("%.0f %%"|format(p.viewed)) if p.viewed is not none else "–" }}</td>
+      <td class="num" data-label="Kommentare je 1.000">{{ ("%.1f"|format(p.comments_per_1000))|replace(".", ",") if p.comments_per_1000 is not none else "–" }}</td>
+    </tr>{% else %}<tr><td colspan="5" class="muted">Noch kein öffentliches Video mit Themen-Score (Score seit 13.12.2026)</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="muted" style="margin-top:8px">Zusammenhang (Pearson r): Score ↔ angesehen {{ ("%.2f"|format(calib.r_viewed))|replace(".", ",") if calib.r_viewed is not none else "–" }} ({{ calib.n_viewed }} Videos) · Score ↔ Kommentare je 1.000 {{ ("%.2f"|format(calib.r_comments))|replace(".", ",") if calib.r_comments is not none else "–" }} ({{ calib.n_comments }} Videos)</p>
+  {% if calib.weights_viewed or calib.weights_comments %}
+  <div class="table-card" style="margin-top:12px"><table>
+    <thead><tr><th>Kriterium</th><th class="num">Gewicht heute</th><th class="num">Vorschlag (angesehen)</th><th class="num">Vorschlag (Kommentare)</th></tr></thead>
+    <tbody>{% for key, label, w in calib.criteria %}<tr>
+      <td data-label="Kriterium">{{ label }}</td><td class="num" data-label="heute">{{ w }}</td>
+      <td class="num" data-label="angesehen">{{ (calib.weights_viewed or {}).get(key, "–") }}</td>
+      <td class="num" data-label="Kommentare">{{ (calib.weights_comments or {}).get(key, "–") }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="muted" style="margin-top:8px">Regression mit Ridge-Dämpfung, Summe auf 19 skaliert. Übernommen wird nur von Hand</p>
+  {% else %}<p class="muted">Gewichts-Vorschlag per Regression ab {{ calib.min_regression }} Videos mit Wert</p>{% endif %}
+</div>
+
+<div class="section">
+  <h2>Letzte Tafel A/B: Frage gegen Teilen</h2>
+  {% if cta_kind|sum(attribute="videos") %}{{ group_table(cta_kind, "Variante") }}
+  <p class="muted" style="margin-top:8px">Kommentare je 1.000 Aufrufe: {% for r in cta_kind %}{{ r.variant }} {{ ("%.1f"|format(r.comments_per_1000))|replace(".", ",") if r.comments_per_1000 is not none else "–" }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  {% else %}<div class="card"><p class="muted" style="margin:0">Noch kein öffentliches Video mit Frage- oder Teilen-Tafel (seit 14.12.2026)</p></div>{% endif %}
 </div>
 
 <div class="section">
