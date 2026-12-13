@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from shorts import scoring
-from shorts.comments import (REPLY_BUDGET_EUR, ReplyBatch, ReplyDraft, due_question_topics, handle_reply_button,
-                             month_spent_eur, post_question_comments, run_replies)
+from shorts.comments import (REPLY_BUDGET_EUR, ReplyBatch, ReplyDraft, digest_messages, due_question_topics,
+                             handle_reply_button, month_spent_eur, post_question_comments, run_replies, set_draft)
 from shorts.config import Settings, load_channels
 from shorts.db import Database, Status
 from shorts.merkliste import cta_kind, cta_problems
@@ -163,41 +163,50 @@ class FakeClaude:
         return M()
 
 
-def test_antworten_als_entwurf_mit_freigabe(monkeypatch) -> None:
+def _draft(cid, reply="", report=False, reason=""):
+    return ReplyDraft(comment_id=cid, report=report, report_reason=reason, reply=reply)
+
+
+def test_antworten_sammelnachricht_nur_mit_freigabe(monkeypatch) -> None:
     import shorts.comments as cm
     sent_tg = []
-    monkeypatch.setattr(cm, "_telegram_buttons", lambda s, text, rid: sent_tg.append((text, rid)) or 77)
+    monkeypatch.setattr(cm, "_tg", lambda s, method, payload: sent_tg.append(payload) or {"message_id": 70 + len(sent_tg)})
     db = _db()
     _video(db, "a", "A")
+    link = _thread("K6", "A")
+    link["snippet"]["topLevelComment"]["snippet"]["textOriginal"] = "Mehr dazu auf www.abzocke-info.de"
     yt = FakeYT(threads=[_thread("K1", "A"), _thread("K2", "A", author_channel="ME"),          # eigener Kommentar
                          _thread("K3", "A", published="2026-11-01T10:00:00Z"),                # zu alt
                          _thread("K4", "A", replies=[{"snippet": {"authorChannelId": {"value": "ME"}}}]),  # beantwortet
-                         _thread("K5", "A")])
-    claude = FakeClaude([ReplyDraft(comment_id="K1", skip=False, reply="Ungerecht für wen? Die Jungen zahlen mit."),
-                         ReplyDraft(comment_id="K5", skip=True, reply="")])
+                         _thread("K5", "A"), link])
+    claude = FakeClaude([_draft("K1", "Ungerecht für wen? Und sollen dafür die Jüngeren mehr zahlen?"),
+                         _draft("K5", report=True, reason="Beleidigung")])
     msg = run_replies(db, Settings(), load_channels()["de"], youtube=yt, client=claude, now=NOW)
-    assert "2 neue Kommentare" in msg and "1 Entwürfe" in msg and yt.replies == []         # nichts automatisch
-    assert len(sent_tg) == 1 and "Entwurf: Ungerecht für wen?" in sent_tg[0][0]
-    row_id = sent_tg[0][1]
+    assert "3 neue Kommentare: 1 Entwürfe, 2 gemeldet, 2 Telegram" in msg and yt.replies == []   # nichts automatisch
+    assert len(sent_tg) == 2                                         # eine Sammelnachricht + eine Meldung
+    first = sent_tg[0]
+    assert "✍️ Ungerecht für wen?" in first["text"]
+    labels = [b["text"] for b in first["reply_markup"]["inline_keyboard"][0]]
+    assert labels == ["Senden 1", "Bearbeiten 1", "Verwerfen 1"]
+    assert "Gemeldet" in sent_tg[1]["text"] and "reply_markup" not in sent_tg[1] and "Link" in sent_tg[1]["text"]
+    row_id = int(first["reply_markup"]["inline_keyboard"][0][0]["callback_data"][3:])
+    assert set_draft(db, row_id, "Und wer soll das bezahlen?") == "ok"
     assert handle_reply_button(db, Settings(), load_channels()["de"], "rs", row_id, youtube=yt) == "✅ Gesendet"
-    assert yt.replies[0]["snippet"]["parentId"] == "K1"
+    assert yt.replies[0]["snippet"] == {"parentId": "K1", "textOriginal": "Und wer soll das bezahlen?"}
     assert handle_reply_button(db, Settings(), load_channels()["de"], "rs", row_id, youtube=yt).startswith("Schon")
-    # zweiter Lauf: bekannte Kommentare werden nicht noch einmal entworfen
+    assert digest_messages(db, "de") == []                          # nichts doppelt verschicken
     assert run_replies(db, Settings(), load_channels()["de"], youtube=yt, client=claude, now=NOW) == \
         "Keine neuen Kommentare"
 
 
-def test_antworten_auto_modus_und_budget(monkeypatch) -> None:
+def test_antworten_budget_stoppt_vor_dem_abruf() -> None:
     db = _db()
     _video(db, "a", "A")
-    db.set_setting("replies_mode_de", "auto")
-    yt = FakeYT(threads=[_thread("K1", "A")])
-    claude = FakeClaude([ReplyDraft(comment_id="K1", skip=False, reply="Und was wäre fair?")])
-    msg = run_replies(db, Settings(), load_channels()["de"], youtube=yt, client=claude, now=NOW)
-    assert "1 gesendet (auto)" in msg and yt.replies[0]["snippet"]["parentId"] == "K1"
-    # Budget voll → kein Abruf, kein Claude-Aufruf
-    db._conn.execute("UPDATE yt_replies SET cost_usd=?", (REPLY_BUDGET_EUR / Settings().eur_per_usd + 0.01,))
+    db._conn.execute("INSERT INTO yt_replies(channel,video_id,comment_id,status,cost_usd,created_at) "
+                     "VALUES ('de','A','alt','gesendet',?,?)",
+                     (REPLY_BUDGET_EUR / Settings().eur_per_usd + 0.01, NOW.isoformat()))
     assert month_spent_eur(db, "de", NOW, Settings().eur_per_usd) >= REPLY_BUDGET_EUR
-    calls = claude.calls
-    assert run_replies(db, Settings(), load_channels()["de"], youtube=yt, client=claude, now=NOW).startswith("Budget")
-    assert claude.calls == calls
+    claude = FakeClaude([])
+    out = run_replies(db, Settings(), load_channels()["de"], youtube=FakeYT(threads=[_thread("K1", "A")]),
+                      client=claude, now=NOW)
+    assert out.startswith("Budget") and claude.calls == 0

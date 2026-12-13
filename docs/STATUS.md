@@ -16,7 +16,10 @@ Stand: 30.11.2026 (Nachtrag oben), Basisbericht vom 25.11.2026. Kanal: „Was ä
 | Reserve | #3535 Balkonkraftwerk zurück in die Reserve (F17 vor Mo 12:00 freigegeben), Termin per API entfernt und bestätigt. Reserve: #3535, #4095, #4387, #4388 |
 | Langvideo | „Rentenreform: Die großen Verlierer“ (`data/longform/rentenreform/`), ca. 10 min, zugespitzt, alle Zahlen mit Quelle und Status |
 | Kosten | Recherche/Skripte in Claude Code (Abo); TTS 10 Shorts zusammen ca. 2,5 Cent |
-| Offen | Pflege-Videos (#4394, #4397, #4398) nach Bundesrat 18.12. prüfen, sonst Reserve; Porto (#4396) vor 17.12. auf Genehmigung prüfen; #4070-Update-Text (ZDF bestätigt die ALG-Aussage nicht) |
+| Abends nachgeschärft | #4392 Minijob verworfen (keine neutrale Quelle nach 08.12.) → #3535 Balkonkraftwerk auf Mi 16.12. 11:00. #4394 auf Sa 19.12. 11:00 (nach Bundesrat). 9 Videos hochgeladen, alle Termine per videos.list bestätigt. #4070: Beschreibung um Update-Zeile ergänzt (nur snippet.description), dieselbe Zeile als Kommentar gepostet |
+| Antworten | Sammelnachricht 12:00/19:00, Buttons Senden/Bearbeiten/Verwerfen, kein Auto-Modus; Token mit youtube.force-ssl seit 13.12. abends |
+| Reserve | #4095, #4387, #4388 (privat ohne Termin); Lücken Fr 18.12. 11:00/14:00, Mo 21.12. → Autopilot |
+| Offen | Mi 16.12.: #4393 „64 statt 63“ neutrale Quelle nach 08.12. suchen, sonst gegen Reserve tauschen. Nach Bundesrat 18.12.: #4394, #4397, #4398 prüfen. Porto #4396 vor 17.12. auf Genehmigung prüfen. Langvideo: Skript beim Betreiber zur Freigabe |
 
 ## Nachtrag 06.12.2026
 

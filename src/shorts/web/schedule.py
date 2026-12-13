@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DAY_LABELS = dict(zip(DAYS, ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]))
 CHECK_TIME = "12:00"  # täglich: Abgleich + Vorrats-Prüfung + Analytics (Job „check-public“)
+REPLIES_EVENING = "19:00"  # zweite Sammelnachricht Antwort-Entwürfe (die erste kommt mit check-public 12:00)
 SYNC_MINUTE = 7      # stündlicher YouTube-Abgleich (im Web-Prozess, ohne Eintrag unter Jobs)
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -130,6 +131,10 @@ class Scheduler:
         self._sched.add_job(self._launch, trigger_for(DAYS, CHECK_TIME),
                             args=["check-public", ["check-public", "--channel", ch], "zeitplan"],
                             id="check-public", misfire_grace_time=3600, coalesce=True)
+        # Antwort-Entwürfe: 12:00 läuft mit check-public, 19:00 eigener Lauf (Auftrag 13.12.2026)
+        self._sched.add_job(self._launch, trigger_for(DAYS, REPLIES_EVENING),
+                            args=["comments", ["comments", "replies", "--channel", ch], "zeitplan"],
+                            id="comments-replies", misfire_grace_time=3600, coalesce=True)
         # Stündlich YouTube → DB (Status, Termine aus Studio) – leise, Ergebnis in app_settings ytsync_<kanal>
         self._sched.add_job(self._sync, CronTrigger(minute=SYNC_MINUTE, timezone=BERLIN), id="yt-sync",
                             misfire_grace_time=1800, coalesce=True, max_instances=1)

@@ -246,8 +246,8 @@ def cmd_score(args, settings) -> int:
 
 
 def cmd_comments(args, settings) -> int:
-    """Kommentare: post (fällige Fragen posten), replies (Antwort-Entwürfe), mode auto|freigabe, set ID 'Frage'."""
-    from .comments import post_question_comments, replies_mode, run_replies
+    """Kommentare: post (fällige Fragen posten), replies (Antwort-Entwürfe als Sammelnachricht), set ID 'Frage'."""
+    from .comments import post_question_comments, run_replies
     from .result import OK, report
 
     db, channel = _db(settings, False), get_channel(args.channel)
@@ -256,10 +256,6 @@ def cmd_comments(args, settings) -> int:
         report(OK, "; ".join(lines) or "Keine fälligen Frage-Kommentare")
     elif args.action == "replies":
         report(OK, run_replies(db, settings, channel))
-    elif args.action == "mode":
-        if args.value in ("auto", "freigabe"):
-            db.set_setting(f"replies_mode_{channel.key}", args.value)
-        report(OK, f"Antworten: Modus {replies_mode(db, channel.key)}")
     elif args.action == "set":
         if not args.topic_id or not args.value:
             raise ValueError("comments set --topic-id ID 'Frage-Text'")
@@ -882,9 +878,9 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--penalty", type=int, default=0, help="Abzug, z. B. 15 (Themenfeld in den letzten 7 Tagen)")
     sp.add_argument("--reason", default="")
     sp.add_argument("--excluded", default="", help="Grund, warum das Thema trotz Score raus ist")
-    sp = add("comments", cmd_comments, "Frage-Kommentare posten, Antwort-Entwürfe, Modus auto/freigabe")
-    sp.add_argument("action", choices=["post", "replies", "mode", "set"])
-    sp.add_argument("value", nargs="?", default="", help="mode: auto|freigabe · set: Frage-Text")
+    sp = add("comments", cmd_comments, "Frage-Kommentare posten, Antwort-Entwürfe (Sammelnachricht), Frage setzen")
+    sp.add_argument("action", choices=["post", "replies", "set"])
+    sp.add_argument("value", nargs="?", default="", help="set: Frage-Text")
     sp.add_argument("--topic-id", type=int, help="set: Thema")
     sp = add("check-public", cmd_check_public, "YouTube-Abgleich + Reserve-Autopilot + Vorrat + Analytics (täglich)")
     sp.add_argument("--id", action="append", default=[], help="zusätzliche YouTube-Video-ID")

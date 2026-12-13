@@ -73,7 +73,7 @@ def job_label(args_json: str) -> str:
         return f"Recherche ({n} Suchbegriffe)"
     return {"check-public": "Abgleich mit YouTube", "sync": "Abgleich mit YouTube",
             "topics": "Themen bewerten", "reschedule": "Termin ändern", "swap": "Termine tauschen",
-            "discard": "Verwerfen"}.get(kind, " ".join(a))
+            "discard": "Verwerfen", "comments": "Antwort-Entwürfe"}.get(kind, " ".join(a))
 
 
 def duration(job: dict) -> str:

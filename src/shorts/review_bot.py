@@ -110,15 +110,8 @@ class ReviewBot:
         if query is None or not self._authorized(update):
             return
         data = query.data or ""
-        if data[:3] in ("rs:", "rx:") and data[3:].isdigit():  # Antwort-Entwurf senden/verwerfen (comments.py)
-            from .comments import handle_reply_button
-            from .config import get_channel
-            row = self.db._conn.execute("SELECT channel FROM yt_replies WHERE id=?", (int(data[3:]),)).fetchone()
-            label = (handle_reply_button(self.db, self.s, get_channel(row["channel"]), data[:2], int(data[3:]))
-                     if row else "Unbekannter Entwurf")
-            await query.answer(label[:60])
-            if query.message:
-                await query.edit_message_text(f"{query.message.text}\n\n{label}", disable_web_page_preview=True)
+        if data[:3] in ("rs:", "rx:", "re:") and data[3:].isdigit():  # Antwort-Entwürfe (comments.py)
+            await self._reply_button(query, context, data[:2], int(data[3:]))
             return
         parsed = parse_callback(data)
         if parsed is None:
@@ -140,6 +133,66 @@ class ReviewBot:
         await query.answer(label[:60])
         await query.edit_message_text(f"{query.message.text}\n\n{label}" if query.message else label,
                                       disable_web_page_preview=True)
+
+    # -------------------------------------------------------------- Antwort-Entwürfe (comments.py)
+    def _keyboard_for(self, message_id: int):
+        """Tastatur einer Sammelnachricht neu bauen: nur noch offene Entwürfe, Nummern wie im Text."""
+        rows = self.db._conn.execute("SELECT id, status FROM yt_replies WHERE telegram_message_id=? ORDER BY id",
+                                     (message_id,)).fetchall()
+        buttons = [[InlineKeyboardButton(f"Senden {n}", callback_data=f"rs:{r['id']}"),
+                    InlineKeyboardButton(f"Bearbeiten {n}", callback_data=f"re:{r['id']}"),
+                    InlineKeyboardButton(f"Verwerfen {n}", callback_data=f"rx:{r['id']}")]
+                   for n, r in enumerate(rows, 1) if r["status"] == "entwurf"]
+        return InlineKeyboardMarkup(buttons) if buttons else None
+
+    async def _reply_button(self, query, context, action: str, row_id: int) -> None:
+        from telegram import ForceReply
+
+        from .comments import handle_reply_button
+        from .config import get_channel
+        row = self.db._conn.execute("SELECT channel, author, draft, status FROM yt_replies WHERE id=?",
+                                    (row_id,)).fetchone()
+        if row is None:
+            await query.answer("Unbekannter Entwurf")
+            return
+        if action == "re":
+            if row["status"] != "entwurf":
+                await query.answer(f"Schon erledigt ({row['status']})")
+                return
+            await query.answer("Neuen Text als Antwort schicken")
+            prompt = await context.bot.send_message(
+                chat_id=self.chat_id, text=f"✏️ Neuer Text für die Antwort an {row['author']}.\nBisher: {row['draft']}",
+                reply_markup=ForceReply(selective=True, input_field_placeholder="Antwort-Text"))
+            self.db._conn.execute("UPDATE yt_replies SET edit_prompt_id=? WHERE id=?", (prompt.message_id, row_id))
+            return
+        label = handle_reply_button(self.db, self.s, get_channel(row["channel"]), action, row_id)
+        await query.answer(label[:60])
+        if query.message:
+            await query.edit_message_reply_markup(reply_markup=self._keyboard_for(query.message.message_id))
+            await context.bot.send_message(chat_id=self.chat_id, text=f"{label}: Antwort an {row['author']}",
+                                           reply_to_message_id=query.message.message_id)
+
+    async def on_edit_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Antwort auf eine „Bearbeiten“-Aufforderung → Entwurf ersetzen, einzeln mit Buttons neu schicken."""
+        from .comments import set_draft
+        msg = update.effective_message
+        if not self._authorized(update) or msg is None or msg.reply_to_message is None:
+            return
+        row = self.db._conn.execute("SELECT id, author FROM yt_replies WHERE edit_prompt_id=?",
+                                    (msg.reply_to_message.message_id,)).fetchone()
+        if row is None:
+            return
+        result = set_draft(self.db, row["id"], msg.text or "")
+        if result != "ok":
+            await msg.reply_text(result)
+            return
+        sent = await context.bot.send_message(
+            chat_id=self.chat_id, text=f"✍️ Neuer Entwurf an {row['author']}:\n{(msg.text or '').strip()}")
+        self.db._conn.execute("UPDATE yt_replies SET telegram_message_id=?, edit_prompt_id=NULL WHERE id=?",
+                              (sent.message_id, row["id"]))
+        kb = self._keyboard_for(sent.message_id)
+        if kb:
+            await sent.edit_reply_markup(reply_markup=kb)
 
     async def cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not self._authorized(update):
@@ -173,6 +226,7 @@ class ReviewBot:
         app.add_handler(CommandHandler("status", self.cmd_status, filters=mine))
         app.add_handler(CommandHandler(["start", "help"], self.cmd_help, filters=mine))
         app.add_handler(CallbackQueryHandler(self.on_button))
+        app.add_handler(MessageHandler(mine & filters.REPLY & filters.TEXT & ~filters.COMMAND, self.on_edit_text))
         app.add_handler(MessageHandler(~mine, self.log_foreign))
         app.job_queue.run_repeating(self.send_pending, interval=POLL_SECONDS, first=5)
         return app

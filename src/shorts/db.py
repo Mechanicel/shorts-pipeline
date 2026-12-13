@@ -225,7 +225,8 @@ class Database:
                              "yt_publish_changed_at", "yt_publish_set_at", "cta_variant", "cta_text",
                              "cta_b_possible", "cta_followup_id", "sources_json", "reserve", "score", "score_json",
                              "cta_kind", "pin_comment", "pin_comment_id", "pin_posted_at"),
-                  "job_runs": ("result_status", "result_summary")}
+                  "job_runs": ("result_status", "result_summary"),
+                  "yt_replies": ("edit_prompt_id",)}
         # Alte Einheiten-Zählung (1.600 je Upload) einmalig in Upload-Anzahl übernehmen
         if not self._conn.execute("SELECT 1 FROM upload_counts LIMIT 1").fetchone():
             self._conn.execute("INSERT OR IGNORE INTO upload_counts(day, count) "

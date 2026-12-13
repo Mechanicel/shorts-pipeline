@@ -3,8 +3,10 @@
 1. Frage-Kommentar: Jedes Video hat eine Frage (`topics.pin_comment`, Teil der Telegram-Freigabe). Sobald das Video
    öffentlich ist, postet die Pipeline sie automatisch als ersten Kommentar (commentThreads.insert). Anheften kann
    die YouTube Data API nicht – dafür kommt ein Telegram-Link, der Betreiber heftet mit einem Tipp an.
-2. Antwort-Entwürfe: täglich neue Zuschauer-Kommentare holen, Claude Haiku schreibt Entwürfe, Telegram mit
-   Buttons Senden/Verwerfen. Modus `replies_mode_<kanal>` in app_settings: "freigabe" (Standard) oder "auto".
+2. Antwort-Entwürfe (Auftrag 13.12.2026 abends): zweimal täglich (12:00 mit check-public, 19:00 eigener Job) neue
+   Zuschauer-Kommentare holen, Claude Haiku schreibt zu jedem einen zugespitzten Entwurf; Beleidigung, Spam und Links
+   bekommen keinen Entwurf, sie werden nur gemeldet. Eine Telegram-Sammelnachricht je Lauf mit Buttons
+   Senden/Bearbeiten/Verwerfen je Entwurf. Gesendet wird nur, was der Betreiber freigibt – keinen Auto-Modus.
    Harte Grenze: REPLY_BUDGET_EUR je Kalendermonat (Summe der echten Token-Kosten in yt_replies).
 
 Beides braucht im Token den Scope youtube.force-ssl (auth_youtube.py, seit 13.12.2026).
@@ -12,6 +14,7 @@ Beides braucht im Token den Scope youtube.force-ssl (auth_youtube.py, seit 13.12
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -111,6 +114,9 @@ def post_question_comments(db: Database, settings: Settings, channel: ChannelCon
 
 
 # ------------------------------------------------------------------ 2. Antwort-Entwürfe
+_LINK = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.(de|com|net|org|ru|info|io)\b", re.IGNORECASE)
+
+
 @dataclass
 class ViewerComment:
     comment_id: str
@@ -122,9 +128,9 @@ class ViewerComment:
 
 class ReplyDraft(BaseModel):
     comment_id: str
-    skip: bool = Field(description="true bei Spam, Beleidigung, reinem Emoji/Lob ohne Inhalt oder wenn eine Antwort "
-                                   "Fakten bräuchte, die nicht im VIDEO stehen.")
-    reply: str = Field(description="Antwort auf Deutsch, max. 300 Zeichen; leer, wenn skip.")
+    report: bool = Field(description="true bei Beleidigung, Hetze, Spam/Werbung oder Links – dann KEIN Entwurf.")
+    report_reason: str = Field(description="Kurz: 'Beleidigung' | 'Spam' | 'Link'; sonst leer.")
+    reply: str = Field(description="Antwort auf Deutsch, du-Form, max. 300 Zeichen; leer, wenn report.")
 
 
 class ReplyBatch(BaseModel):
@@ -133,16 +139,19 @@ class ReplyBatch(BaseModel):
 
 REPLY_SYSTEM = """\
 You draft replies for the German YouTube channel "{channel}" (short videos on new laws, pensions, prices; audience \
-mostly 55+). Goal: more discussion in the comments. Write in German, address the viewer as "du", max. 300 \
-characters, no emojis except at most one, no hashtags, no links.
+mostly 55+). Goal: more discussion in the comments. Write a draft for EVERY comment unless it must be reported.
 
-Rules:
-- Use only facts from VIDEO (board items and status). Keep the legal status exactly ("geplant" stays "geplant"). \
-Never invent numbers, dates or personal advice; for individual cases point to the Rentenversicherung/Krankenkasse.
-- Be pointed and lively: take up the viewer's point, sharpen the conflict (who wins, who loses, young vs. old, \
-payers vs. receivers) and end with ONE short counter-question that invites more replies.
-- Politically neutral: never attack or praise a party or politician by name; no insults, no mockery of the viewer.
-- skip=true for spam, insults, empty praise/emojis, or questions that need facts not in VIDEO."""
+Style: German, "du", short (max. 300 characters, 1–3 sentences), pointed, heat up the debate. Pick up the viewer's \
+point, bring in the opposing view (young vs. old, payers vs. receivers, workers vs. pensioners) and end with ONE \
+counter-question that invites more replies, e.g. "Und sollen dafür die Jüngeren mehr zahlen?". No emojis except at \
+most one, no hashtags, no links.
+
+Hard limits:
+- Facts only from VIDEO (board items, their status). No other numbers. "geplant" stays "geplant", never "kommt".
+- No insults, no mockery of the viewer. Never attack or praise a party or politician.
+- No personal pension, tax or health advice; for individual cases say the Rentenversicherung, Finanzamt or \
+Krankenkasse/Pflegekasse can tell exactly.
+- report=true (no reply) for insults, hate, spam/advertising or comments containing links."""
 
 
 def month_spent_eur(db: Database, channel: str, now: datetime, eur_per_usd: float) -> float:
@@ -150,10 +159,6 @@ def month_spent_eur(db: Database, channel: str, now: datetime, eur_per_usd: floa
     row = db._conn.execute("SELECT COALESCE(SUM(cost_usd),0) FROM yt_replies WHERE channel=? AND created_at>=?",
                            (channel, start)).fetchone()
     return float(row[0] or 0) * eur_per_usd
-
-
-def replies_mode(db: Database, channel: str) -> str:
-    return "auto" if db.get_setting(f"replies_mode_{channel}") == "auto" else "freigabe"
 
 
 def fetch_new_comments(db: Database, youtube, channel: str, now: datetime) -> list[ViewerComment]:
@@ -214,26 +219,87 @@ def send_reply(youtube, comment_id: str, text: str) -> str:
     return resp.get("id", "")
 
 
-def _telegram_buttons(settings: Settings, text: str, reply_row_id: int) -> int | None:
+def _tg(settings: Settings, method: str, payload: dict) -> dict | None:
     if not (settings.telegram_bot_token and settings.telegram_chat_id):
-        log.info("[Telegram nicht konfiguriert] %s", text)
+        log.info("[Telegram nicht konfiguriert] %s", payload.get("text", "")[:200])
         return None
-    kb = {"inline_keyboard": [[{"text": "Senden", "callback_data": f"rs:{reply_row_id}"},
-                               {"text": "Verwerfen", "callback_data": f"rx:{reply_row_id}"}]]}
     try:
-        r = httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
-                       json={"chat_id": settings.telegram_chat_id, "text": text[:4000], "reply_markup": kb,
-                             "disable_web_page_preview": True}, timeout=15)
+        r = httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/{method}",
+                       json={"chat_id": settings.telegram_chat_id, "disable_web_page_preview": True, **payload},
+                       timeout=15)
         r.raise_for_status()
-        return r.json()["result"]["message_id"]
+        return r.json().get("result")
     except Exception as exc:
-        log.error("Telegram (Antwort-Entwurf) fehlgeschlagen: %s", type(exc).__name__)
+        log.error("Telegram (%s) fehlgeschlagen: %s", method, type(exc).__name__)
         return None
+
+
+def reply_keyboard(row_ids: list[int]) -> dict:
+    """Je Entwurf eine Zeile: Senden / Bearbeiten / Verwerfen (callback rs/re/rx:<id>)."""
+    return {"inline_keyboard": [[{"text": f"Senden {n}", "callback_data": f"rs:{rid}"},
+                                 {"text": f"Bearbeiten {n}", "callback_data": f"re:{rid}"},
+                                 {"text": f"Verwerfen {n}", "callback_data": f"rx:{rid}"}]
+                                for n, rid in enumerate(row_ids, 1)]}
+
+
+def _title_of(db: Database, topic_id: int | None, video_id: str) -> str:
+    if topic_id:
+        t = db.get(topic_id)
+        return (t.script or {}).get("title", t.title)
+    return video_id
+
+
+def digest_messages(db: Database, channel: str) -> list[tuple[str, list[int]]]:
+    """Sammelnachricht(en): alle noch nicht verschickten Entwürfe + gemeldete Kommentare. Max. 8 Entwürfe bzw.
+    ~3.800 Zeichen je Nachricht (Telegram-Grenze 4.096)."""
+    drafts = db._conn.execute("SELECT * FROM yt_replies WHERE channel=? AND status='entwurf' AND "
+                              "telegram_message_id IS NULL ORDER BY id", (channel,)).fetchall()
+    reported = db._conn.execute("SELECT * FROM yt_replies WHERE channel=? AND status='gemeldet' AND "
+                                "telegram_message_id IS NULL ORDER BY id", (channel,)).fetchall()
+    out: list[tuple[str, list[int]]] = []
+    text, ids = "💬 Antwort-Entwürfe – nur gesendet, was du freigibst\n", []
+    for r in drafts:
+        block = (f"\n{len(ids) + 1}) „{_title_of(db, r['topic_id'], r['video_id'])[:60]}“\n{r['author']}: "
+                 f"{(r['text'] or '')[:300]}\n✍️ {r['draft']}\n")
+        if ids and (len(text) + len(block) > 3800 or len(ids) >= 8):
+            out.append((text, ids))
+            text, ids = "💬 Antwort-Entwürfe (Fortsetzung)\n", []
+            block = (f"\n1) „{_title_of(db, r['topic_id'], r['video_id'])[:60]}“\n{r['author']}: "
+                     f"{(r['text'] or '')[:300]}\n✍️ {r['draft']}\n")
+        text += block
+        ids.append(r["id"])
+    if ids:
+        out.append((text, ids))
+    if reported:
+        lines = ["🚩 Gemeldet, kein Entwurf (Beleidigung/Spam/Link) – ggf. in Studio löschen oder ausblenden:"]
+        for r in reported:
+            lines.append(f"• {r['author']} ({r['draft'] or 'gemeldet'}): {(r['text'] or '')[:200]}\n  "
+                         f"https://www.youtube.com/watch?v={r['video_id']}&lc={r['comment_id']}")
+        out.append(("\n".join(lines)[:3900], []))
+    return out
+
+
+def send_digest(db: Database, settings: Settings, channel: str) -> int:
+    """Sammelnachricht(en) verschicken; Einträge bekommen die Telegram-Nachrichten-ID. Liefert Anzahl Nachrichten."""
+    sent = 0
+    for text, ids in digest_messages(db, channel):
+        payload = {"text": text, **({"reply_markup": reply_keyboard(ids)} if ids else {})}
+        res = _tg(settings, "sendMessage", payload)
+        mid = res.get("message_id") if res else None
+        if mid is None:
+            continue
+        sent += 1
+        if ids:
+            db._conn.executemany("UPDATE yt_replies SET telegram_message_id=? WHERE id=?", [(mid, i) for i in ids])
+        else:
+            db._conn.execute("UPDATE yt_replies SET telegram_message_id=? WHERE channel=? AND status='gemeldet' AND "
+                             "telegram_message_id IS NULL", (mid, channel))
+    return sent
 
 
 def run_replies(db: Database, settings: Settings, channel: ChannelConfig, *, youtube=None, client=None,
-                now: datetime | None = None) -> str:
-    """Täglicher Lauf: neue Kommentare → Entwürfe → Telegram (Freigabe) bzw. direkt senden (Modus auto)."""
+                now: datetime | None = None, send: bool = True) -> str:
+    """Lauf (12:00/19:00): neue Kommentare → Entwürfe bzw. Meldungen → eine Telegram-Sammelnachricht."""
     now = now or datetime.now(timezone.utc)
     spent = month_spent_eur(db, channel.key, now, settings.eur_per_usd)
     if spent >= REPLY_BUDGET_EUR:
@@ -243,48 +309,39 @@ def run_replies(db: Database, settings: Settings, channel: ChannelConfig, *, you
     if not comments:
         return "Keine neuen Kommentare"
     by_video = {t.youtube_id: t for t in db.by_status(Status.HOCHGELADEN, channel.key) if t.youtube_id}
-    drafts, usd = draft_replies(settings, channel, comments, by_video, client=client)
-    mode = replies_mode(db, channel.key)
-    share = usd / len(comments)
-    made = sent = 0
+    links = {c.comment_id for c in comments if _LINK.search(c.text)}
+    to_draft = [c for c in comments if c.comment_id not in links]
+    drafts, usd = draft_replies(settings, channel, to_draft, by_video, client=client) if to_draft else ({}, 0.0)
+    share = usd / len(to_draft) if to_draft else 0.0
+    made = reported = 0
     for c in comments:
         d = drafts.get(c.comment_id)
         topic = by_video.get(c.video_id)
-        skip = d is None or d.skip or not d.reply.strip()
-        reply = (d.reply.strip()[:REPLY_MAX_CHARS] if d else "")
+        if c.comment_id in links:
+            status, text, cost = "gemeldet", "Link", 0.0
+        elif d is None or (not d.report and not d.reply.strip()):
+            status, text, cost = "fehler", "", share          # kein Entwurf geliefert → im nächsten Lauf nicht neu
+        elif d.report:
+            status, text, cost = "gemeldet", d.report_reason or "gemeldet", share
+        else:
+            status, text, cost = "entwurf", d.reply.strip()[:REPLY_MAX_CHARS], share
         cur = db._conn.execute(
             "INSERT OR IGNORE INTO yt_replies(channel,topic_id,video_id,comment_id,author,text,draft,status,cost_usd,"
             "created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (channel.key, topic.id if topic else None, c.video_id, c.comment_id, c.author, c.text, reply,
-             "uebersprungen" if skip else "entwurf", share, _now_iso(now)))
-        if skip or not cur.lastrowid:
-            continue
-        row_id = cur.lastrowid
-        made += 1
-        if mode == "auto":
-            try:
-                rid = send_reply(yt, c.comment_id, reply)
-                db._conn.execute("UPDATE yt_replies SET status='gesendet', reply_id=?, sent_at=? WHERE id=?",
-                                 (rid, _now_iso(now), row_id))
-                sent += 1
-            except Exception as exc:
-                db._conn.execute("UPDATE yt_replies SET status='fehler' WHERE id=?", (row_id,))
-                log.warning("Antwort auf %s fehlgeschlagen (%s)", c.comment_id, _http_reason(exc))
-            continue
-        title = ((topic.script or {}).get("title", topic.title) if topic else c.video_id)
-        msg = (f"💬 Kommentar zu „{title}“\nvon {c.author}: {c.text[:600]}\n\n✍️ Entwurf: {reply}\n\n"
-               f"https://www.youtube.com/watch?v={c.video_id}&lc={c.comment_id}")
-        if (mid := _telegram_buttons(settings, msg, row_id)) is not None:
-            db._conn.execute("UPDATE yt_replies SET telegram_message_id=? WHERE id=?", (mid, row_id))
+            (channel.key, topic.id if topic else None, c.video_id, c.comment_id, c.author, c.text, text, status,
+             cost, _now_iso(now)))
+        if cur.rowcount:
+            made += status == "entwurf"
+            reported += status == "gemeldet"
+    msgs = send_digest(db, settings, channel.key) if send else 0
     total = spent + usd * settings.eur_per_usd
-    what = f"{sent} gesendet (auto)" if mode == "auto" else f"{made} Entwürfe per Telegram"
-    return (f"{len(comments)} neue Kommentare, {what}, {len(comments) - made} übersprungen · Kosten "
-            f"{usd * settings.eur_per_usd:.4f} €, Monat {total:.3f} € von {REPLY_BUDGET_EUR:.2f} €")
+    return (f"{len(comments)} neue Kommentare: {made} Entwürfe, {reported} gemeldet, {msgs} Telegram-Nachricht(en) · "
+            f"Kosten {usd * settings.eur_per_usd:.4f} €, Monat {total:.3f} € von {REPLY_BUDGET_EUR:.2f} €")
 
 
 def handle_reply_button(db: Database, settings: Settings, channel: ChannelConfig, action: str, row_id: int,
                         youtube=None) -> str:
-    """Telegram-Button: rs = senden, rx = verwerfen. Liefert den Text für die Bestätigung."""
+    """Telegram-Button: rs = senden, rx = verwerfen (Bearbeiten erledigt der Bot). Liefert die Bestätigung."""
     row = db._conn.execute("SELECT comment_id, draft, status FROM yt_replies WHERE id=?", (row_id,)).fetchone()
     if row is None:
         return "Unbekannter Entwurf"
@@ -300,3 +357,25 @@ def handle_reply_button(db: Database, settings: Settings, channel: ChannelConfig
         return f"⚠️ Senden fehlgeschlagen ({_http_reason(exc)})"
     db._conn.execute("UPDATE yt_replies SET status='gesendet', reply_id=?, sent_at=? WHERE id=?", (rid, now, row_id))
     return "✅ Gesendet"
+
+
+def set_draft(db: Database, row_id: int, text: str) -> str:
+    """Bearbeiteter Text aus Telegram übernehmen (nur offene Entwürfe)."""
+    text = text.strip()
+    row = db._conn.execute("SELECT status FROM yt_replies WHERE id=?", (row_id,)).fetchone()
+    if row is None or row["status"] != "entwurf":
+        return "Entwurf nicht mehr offen"
+    if not text:
+        return "Leerer Text – nichts geändert"
+    if len(text) > REPLY_MAX_CHARS * 2:
+        return f"Zu lang ({len(text)} Zeichen) – bitte kürzer"
+    db._conn.execute("UPDATE yt_replies SET draft=? WHERE id=?", (text, row_id))
+    return "ok"
+
+
+def open_rows(db: Database, row_ids: list[int]) -> list[int]:
+    if not row_ids:
+        return []
+    q = ",".join("?" * len(row_ids))
+    return [r[0] for r in db._conn.execute(f"SELECT id FROM yt_replies WHERE id IN ({q}) AND status='entwurf' "
+                                           "ORDER BY id", row_ids)]
