@@ -379,3 +379,74 @@ def open_rows(db: Database, row_ids: list[int]) -> list[int]:
     q = ",".join("?" * len(row_ids))
     return [r[0] for r in db._conn.execute(f"SELECT id FROM yt_replies WHERE id IN ({q}) AND status='entwurf' "
                                            "ORDER BY id", row_ids)]
+
+
+# ------------------------------------------------------------------ 3. Kommentare für Videos außerhalb der DB (Langvideo)
+def extra_entries(db: Database, channel: str) -> list[dict]:
+    return list(db.get_setting(f"extra_comments_{channel}") or [])
+
+
+def add_extra(db: Database, channel: str, video_id: str, text: str, crossref_topics: list[int] | None = None,
+              crossref_text: str = "") -> None:
+    """Frage-Kommentar für ein Video ohne DB-Thema (z. B. Langvideo) vormerken; optional Verweis in den
+    Frage-Kommentaren anderer Videos, sobald dieses Video öffentlich ist (je Short höchstens einmal)."""
+    entries = [e for e in extra_entries(db, channel) if e["video_id"] != video_id]
+    entries.append({"video_id": video_id, "text": text.strip(), "posted_id": None,
+                    "crossref_topics": list(crossref_topics or []), "crossref_text": crossref_text.strip(),
+                    "crossref_done": []})
+    db.set_setting(f"extra_comments_{channel}", entries)
+
+
+def _with_ref(text: str, ref: str) -> str:
+    return text if ref in text else f"{text.rstrip()} {ref}"
+
+
+def post_extra_comments(db: Database, settings: Settings, channel: ChannelConfig, *, youtube=None,
+                        now: datetime | None = None, send=None) -> list[str]:
+    """Vorgemerkte Kommentare posten, sobald das Video öffentlich ist; danach Verweise in die Frage-Kommentare der
+    genannten Shorts setzen (geposteter Kommentar → comments.update, noch nicht gepostet → Text in der DB)."""
+    from .notify import notify
+    send = send or (lambda text: notify(settings, text))
+    now = now or datetime.now(timezone.utc)
+    entries = extra_entries(db, channel.key)
+    pending = [e for e in entries if not e.get("posted_id") or
+               set(e.get("crossref_topics", [])) - set(e.get("crossref_done", []))]
+    if not pending:
+        return []
+    try:
+        yt = youtube or comment_client(channel)
+    except MissingCommentScope as exc:
+        return [f"Langvideo-Kommentar wartet – {exc}"]
+    lines = []
+    for e in pending:
+        if not e.get("posted_id"):
+            items = yt.videos().list(part="status", id=e["video_id"]).execute().get("items", [])
+            if not items or items[0]["status"].get("privacyStatus") != "public":
+                continue
+            body = {"snippet": {"videoId": e["video_id"], "topLevelComment": {"snippet": {"textOriginal": e["text"]}}}}
+            try:
+                resp = yt.commentThreads().insert(part="snippet", body=body).execute()
+            except Exception as exc:
+                lines.append(f"{e['video_id']}: Kommentar fehlgeschlagen ({_http_reason(exc)})")
+                continue
+            e["posted_id"] = resp.get("id", "")
+            send(f"💬 Langvideo: Frage gepostet: „{e['text'][:200]}“\n{pin_links(e['video_id'], e['posted_id'])}")
+            lines.append(f"{e['video_id']} Kommentar {e['posted_id']}")
+        for tid in [t for t in e.get("crossref_topics", []) if t not in e.get("crossref_done", [])]:
+            t = db.get(tid)
+            if not (t.pin_comment or "").strip():
+                e["crossref_done"].append(tid)
+                continue
+            new = _with_ref(t.pin_comment, e["crossref_text"])
+            if t.pin_comment_id and not t.pin_comment_id.startswith("fehler"):
+                try:
+                    yt.comments().update(part="snippet", body={"id": t.pin_comment_id,
+                                                               "snippet": {"textOriginal": new}}).execute()
+                except Exception as exc:
+                    lines.append(f"#{tid}: Verweis fehlgeschlagen ({_http_reason(exc)})")
+                    continue
+            db.update_fields(tid, pin_comment=new)
+            e["crossref_done"].append(tid)
+            lines.append(f"#{tid}: Verweis auf das Langvideo ergänzt")
+    db.set_setting(f"extra_comments_{channel.key}", entries)
+    return lines

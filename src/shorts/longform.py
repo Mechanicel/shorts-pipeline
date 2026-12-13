@@ -720,7 +720,7 @@ def main() -> None:
     ap.add_argument("--shots", help="z. B. 0-5 (nur diese Einstellungen rendern, kein Gesamtvideo)")
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--assemble", action="store_true", help="nur vorhandene Einstellungen zusammensetzen")
-    ap.add_argument("--upload", metavar="'JJJJ-MM-TT HH:MM'", help="fertiges Video privat mit Termin hochladen")
+    ap.add_argument("--upload", metavar="'JJJJ-MM-TT HH:MM'", help="fertiges Video privat mit Termin hochladen ('auto' = Standardtermin)")
     a = ap.parse_args()
 
     script = Path(a.script)
@@ -728,7 +728,20 @@ def main() -> None:
     doc = yaml.safe_load(script.read_text(encoding="utf-8"))
     settings = load_settings()
     if a.upload:
-        print(json.dumps(upload(wdir, doc, a.upload), indent=1))
+        when = a.upload
+        if when == "auto":  # Standardtermin aus den Einstellungen (So 15:30, Ausweich Di/Do), nächster freier
+            from datetime import datetime, timezone
+
+            from .config import get_channel
+            from .db import Database
+            from .web.schedule import load_schedule, longform_taken, next_longform_slots
+            plan = load_schedule(Database(settings.db_path), get_channel("de"))["plan"]
+            slots = next_longform_slots(plan, datetime.now(timezone.utc), longform_taken(settings.data_dir))
+            if not slots:
+                raise SystemExit("Kein freier Langvideo-Termin gefunden")
+            when = slots[0].strftime("%Y-%m-%d %H:%M")
+            log.info("Standardtermin: %s", when)
+        print(json.dumps(upload(wdir, doc, when), indent=1))
         return
     shots = build_shots(doc)
 

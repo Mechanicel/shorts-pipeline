@@ -55,6 +55,7 @@ eigenen Quellen → neuer Eintrag in `config/channels.yaml`, eigene `credentials
 | `reserve.py` | **Reserve + Autopilot:** Reserve = freigegeben ohne Termin (hochgeladen-privat oder nicht hochgeladen), nie Countdown. Täglich 12:00 (check-public): heute nichts geplant/erschienen → erstes Reserve-Video auf 14:00, sonst nächste volle Stunde bis 17:00, Telegram-Info. Warnung unter 2 Reserve-Videos. `reserve add` legt Thema mit `reserve='1'` an → Upload privat ohne Termin |
 | `scoring.py` | **Themen-Score 0–100** (seit 13.12.): Reibung ×4, Kommentar ×4, Hook ×3, Zielgruppe ×3, Einsatz ×2, Verständlichkeit ×2, Teilbarkeit ×1; −15 gleiches Themenfeld in 7 Tagen; Dublette 60 Tage/kein Stichtag → raus. `topics.score`/`score_json`, CLI `score set ID 5555534 --penalty 15`, Themenliste sortiert danach, /statistik: Score ↔ angesehen und Kommentare je 1.000, Regression ab 30 Videos (nur Vorschlag) |
 | `comments.py` | **Kommentare** (seit 13.12.): Frage `topics.pin_comment` (Teil der Freigabe) wird automatisch gepostet, sobald das Video öffentlich ist (stündlicher Abgleich, check-public), Telegram-Link zum **Anheften von Hand** (API kann nicht anheften). Antwort-Entwürfe 12:00 (mit check-public) und 19:00 (`comments replies`) mit Haiku (zuspitzen, Gegenfrage, nur Fakten aus dem Video), harte Grenze 1 €/Monat, **eine Telegram-Sammelnachricht** mit Buttons Senden/Bearbeiten/Verwerfen je Entwurf (`rs:`/`re:`/`rx:`, Bearbeiten per Antwort auf die Aufforderung), Beleidigung/Spam/Links nur gemeldet. **Nie automatisch senden.** Scope `youtube.force-ssl` seit 13.12. im Token |
+| `slottest.py` | **Uhrzeit-Test 14:00 vs. 16:00** (ab 16.12.): Tagesslot (Countdown, Reserve-Autopilot) wechselt tageweise 16:00/14:00 (`countdown.episode_time`), 11:00 bleibt. Auswertung nach echter Veröffentlichungszeit auf /statistik, Fazit per Telegram nach 10 Videos (mit check-public) |
 | `actions.py` | Freigeben/Ablehnen/`regenerate` für Bot, CLI und Web (entfernt alte Telegram-Buttons) |
 | `publiccheck.py` | `check-public`: Sichtbarkeit von außen (oEmbed + playabilityStatus) |
 | `web/` | Webinterface (FastAPI, Port 8080, Dienst `web`): Seiten Heute · Freigabe · Videos · Statistik · Recherche · Jobs · Einstellungen (je eine Aufgabe), **Kanal pro Anfrage** (Cookie `kanal`, Umschalter oben links ab 2 Kanälen, `current(request)` statt festem Kanal, ein Scheduler je Kanal), `views.py` = testbare Aufbereitung (Reiter, Zeitleiste, Klartext-Fehler, SVG-Diagramm), Passwort beim ersten Start (scrypt), Login-Sperre; **Zeitplan** (APScheduler, `schedule_<kanal>` in `app_settings`) startet CLI-Jobs als Subprozess (`job_runs`, Logs in `data/logs/`). **Design: `docs/ui/DESIGN.md` verbindlich** |
@@ -142,6 +143,9 @@ Zuspitzen ja, aber jede Aussage quellengedeckt, „geplant“ bleibt „geplant�
 Bundestag), vorwärts/gegen-hartz nur zusätzlich. Woche 14.–21.12.: #4389–#4398 (Score in DB), Serie „Rentenreform im
 Detail“ Mo–Do 11:00, Langvideo `data/longform/rentenreform/`. `reserve add --at` = Serien-Video mit festem Termin.
 Details: `docs/STATUS.md`, Kandidaten-Tabelle `docs/research/kandidaten-2026-12-14.md`.
+Zeiten (Studio 28 Tage): Zuschauer-Spitze 17–19 Uhr, So 16–20 Uhr, 89 % 55+. Langvideo Standard So 15:30, Ausweich
+Di/Do 15:30 (Einstellungen → Veröffentlichung, `longform --upload auto`). Langvideo-Kommentar + Verweis in den
+Frage-Kommentaren der Shorts: `comments extra --video ID 'Frage' --crossref 1,2 --crossref-text '…'`.
 
 ## Stand (2026-12-06)
 Vorrat: Ziel 10 Tage, Warnung unter 5. Reserve-Autopilot + Reserve-Warnung (mind. 2) in `reserve.py`.

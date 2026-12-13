@@ -392,7 +392,9 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
                    (r.topic.script or {}).get("title", r.topic.title)) for r in public if r.viewed_rate]
         from ..analytics import cta_kind_comparison
         from ..scoring import calibration
+        from ..slottest import comparison as slot_comparison
         return page(request, "statistik.html", msg=msg, err=err, styles=styles, style_labels=STYLE_LONG,
+                    slot_test=slot_comparison(d, channel.key, stats),
                     calib=calibration(d, channel.key, stats), cta_kind=cta_kind_comparison(d, channel.key, stats),
                     cta=cta_comparison(d, channel.key, stats), countdown=countdown_summary(d, channel.key, stats),
                     chart=Markup(scatter_svg([p for p in points if p[0]])), style_colors=STYLE_COLORS,
@@ -680,10 +682,17 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
             balance = (f"Nur bis zu {plural_de(per_week, 'Video', 'Videos')} pro Woche für "
                        f"{plural_de(slots_week, 'Veröffentlichungstag', 'Veröffentlichungstage')} – einige Tage "
                        "bleiben leer.")
+        from ..web.schedule import longform_taken, next_longform_slots
+        try:
+            longform_preview = [c.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") for c in
+                                next_longform_slots(sched["plan"], now, longform_taken(s.data_dir))]
+        except Exception:
+            longform_preview = []
         plan_warn = ("Die Standard-Uhrzeit liegt außerhalb des Fensters – Vorschläge kommen trotzdem zu dieser Uhrzeit"
                      if outside_window(sched["plan"]["time"], sched["plan"]) else "")
         return page(request, "einstellungen.html", msg=msg, err=err, sched=sched, days=DAYS, day_labels=DAY_LABELS,
                     next_runs=schedulers[channel.key].next_runs(), preview=preview, balance=balance,
+                    longform_preview=longform_preview,
                     plan_warn=plan_warn,
                     all_styles=[styles.get(k) for k in styles.auto_keys()], sources=load_sources(d, channel),
                     active_styles=active if active is not None else styles.active_keys(d, channel.key, s.style_mode),
@@ -768,7 +777,10 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
             sched["plan"] = {"time": str(form.get("plan_time", "")).strip(),
                              "window_from": str(form.get("plan_from", "")).strip(),
                              "window_to": str(form.get("plan_to", "")).strip(),
-                             "days": [day for day in DAYS if form.get(f"plan_day_{day}") == "on"]}
+                             "days": [day for day in DAYS if form.get(f"plan_day_{day}") == "on"],
+                             "longform_day": str(form.get("longform_day", "sun")),
+                             "longform_time": str(form.get("longform_time", "15:30")).strip(),
+                             "longform_alt": [day for day in DAYS if form.get(f"longform_alt_{day}") == "on"]}
         if form.get("styles_sent"):  # Abschnitt „Stile“ war im Formular (Checkboxen fehlen, wenn abgewählt)
             chosen = [k for k in styles.auto_keys() if form.get(f"style_{k}") == "on"]
         else:

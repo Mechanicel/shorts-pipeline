@@ -210,3 +210,76 @@ def test_antworten_budget_stoppt_vor_dem_abruf() -> None:
     out = run_replies(db, Settings(), load_channels()["de"], youtube=FakeYT(threads=[_thread("K1", "A")]),
                       client=claude, now=NOW)
     assert out.startswith("Budget") and claude.calls == 0
+
+
+# ------------------------------------------------------------------ Slot-Test, Langvideo-Termine, Querverweise
+def test_slot_wechselt_ab_16_12() -> None:
+    from datetime import date, time
+
+    from shorts.countdown import episode_time, slot_for
+    assert episode_time(date(2026, 12, 15)) == time(14, 0)
+    assert [episode_time(date(2026, 12, d)).hour for d in range(16, 22)] == [16, 14, 16, 14, 16, 14]
+    assert slot_for(date(2026, 12, 16)) == "2026-12-16T15:00:00Z" and slot_for(date(2026, 12, 17)) == "2026-12-17T13:00:00Z"
+
+
+def test_autopilot_nimmt_slot_des_tages() -> None:
+    from shorts.reserve import autopilot_slot
+    noon = datetime(2026, 12, 18, 11, 0, tzinfo=timezone.utc)   # Fr 12:00 Berlin → 16:00
+    assert autopilot_slot(noon).hour == 16
+    assert autopilot_slot(datetime(2026, 12, 19, 11, 0, tzinfo=timezone.utc)).hour == 14
+
+
+def test_slottest_gruppen_und_fazit(monkeypatch) -> None:
+    from shorts import slottest
+    db = _db()
+    a = _video(db, "a", "A", yt_published_at="2026-12-16T15:00:05Z", yt_views_72h="900", yt_viewed_rate="40")
+    b = _video(db, "b", "B", yt_published_at="2026-12-17T13:00:03Z", yt_views_72h="600", yt_viewed_rate="30")
+    _video(db, "c", "C", yt_published_at="2026-12-17T10:00:00Z", yt_views_72h="999")   # 11:00-Slot zählt nicht
+    _video(db, "d", "D", yt_published_at="2026-12-10T13:00:00Z", yt_views_72h="999")   # vor dem Test
+    rows = slottest.comparison(db, "de", {a: {"views": 1000, "comments": 5}, b: {"views": 500, "comments": 0}})
+    assert [(r["variant"], r["videos"]) for r in rows] == [("14:00", 1), ("16:00", 1)]
+    assert rows[1]["comments_per_1000"] == 5.0
+    assert "16:00 (+50 %)" in slottest.verdict_text(rows)
+    sent = []
+    monkeypatch.setattr("shorts.notify.notify", lambda s, text: sent.append(text) or True)
+    assert slottest.maybe_send_verdict(db, Settings(), "de") is False       # erst ab 10 Videos mit 72-h-Wert
+
+
+def test_langvideo_standardtermin() -> None:
+    from shorts.web.schedule import DEFAULT_PLAN, next_longform_slots
+    now = datetime(2026, 12, 13, 19, 0, tzinfo=timezone.utc)               # So 20:00 Berlin
+    slots = next_longform_slots(DEFAULT_PLAN, now)
+    assert [s.strftime("%a %d.%m. %H:%M") for s in slots] == ["Tue 15.12. 15:30", "Thu 17.12. 15:30", "Sun 20.12. 15:30"]
+    taken = {"2026-12-20 15:30"}
+    assert "Sun 20.12. 15:30" not in [s.strftime("%a %d.%m. %H:%M") for s in next_longform_slots(DEFAULT_PLAN, now, taken)]
+
+
+def test_langvideo_kommentar_und_verweise() -> None:
+    from shorts.comments import add_extra, post_extra_comments
+
+    class YT(FakeYT):
+        def __init__(self, public):
+            super().__init__()
+            self.public, self.updated = public, []
+
+        def videos(self):
+            yt = self
+            return SimpleNamespace(list=lambda **kw: SimpleNamespace(execute=lambda: {"items": [
+                {"status": {"privacyStatus": "public" if yt.public else "private"}}]}))
+
+        def comments(self):
+            yt = self
+            return SimpleNamespace(update=lambda part, body: SimpleNamespace(
+                execute=lambda: yt.updated.append(body) or {"id": body["id"]}))
+    db = _db()
+    posted = _video(db, "a", "A", pin="Gerecht?", pin_comment_id="C9")
+    later = _video(db, "b", "B", visibility="privat", pin="Fair?")
+    add_extra(db, "de", "LONG", "Stimm ab: 1 bis 5", [posted, later], "Die ganze Geschichte im 10-Minuten-Video.")
+    sent = []
+    assert post_extra_comments(db, Settings(), load_channels()["de"], youtube=YT(False), send=sent.append) == []
+    yt = YT(True)
+    post_extra_comments(db, Settings(), load_channels()["de"], youtube=yt, send=sent.append)
+    assert yt.inserted[0]["snippet"]["videoId"] == "LONG" and "Anheften" in sent[0]
+    assert yt.updated == [{"id": "C9", "snippet": {"textOriginal": "Gerecht? Die ganze Geschichte im 10-Minuten-Video."}}]
+    assert db.get(later).pin_comment == "Fair? Die ganze Geschichte im 10-Minuten-Video."   # wird so gepostet
+    assert post_extra_comments(db, Settings(), load_channels()["de"], youtube=yt, send=sent.append) == []  # nur einmal

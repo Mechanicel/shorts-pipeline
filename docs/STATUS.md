@@ -19,6 +19,8 @@ Stand: 30.11.2026 (Nachtrag oben), Basisbericht vom 25.11.2026. Kanal: „Was ä
 | Abends nachgeschärft | #4392 Minijob verworfen (keine neutrale Quelle nach 08.12.) → #3535 Balkonkraftwerk auf Mi 16.12. 11:00. #4394 auf Sa 19.12. 11:00 (nach Bundesrat). 9 Videos hochgeladen, alle Termine per videos.list bestätigt. #4070: Beschreibung um Update-Zeile ergänzt (nur snippet.description), dieselbe Zeile als Kommentar gepostet |
 | Antworten | Sammelnachricht 12:00/19:00, Buttons Senden/Bearbeiten/Verwerfen, kein Auto-Modus; Token mit youtube.force-ssl seit 13.12. abends |
 | Reserve | #4095, #4387, #4388 (privat ohne Termin); Lücken Fr 18.12. 11:00/14:00, Mo 21.12. → Autopilot |
+| Zeiten (Studio) | Spitze 17–19 Uhr, So 16–20 Uhr. Slot-Test ab 16.12.: Tagesslot 16:00/14:00 im Wechsel (auch Autopilot), #4395 → Mi 16:00, #4398 → So 16:00 (reschedule, bestätigt). Langvideo-Standard So 15:30, Ausweich Di/Do 15:30 |
+| Langvideo | „Rentenreform-Plan: Die großen Verlierer“ (10:11 min, Skript vom Betreiber freigegeben), `6Kgl3Ye13BY`, privat, Termin So 20.12. 15:30, Thumbnail + Untertitel. Frage-Kommentar (Abstimmung 1–5) vorgemerkt; nach Veröffentlichung Verweis in den Frage-Kommentaren von #4390, #4391, #4393, #4395 |
 | Offen | Mi 16.12.: #4393 „64 statt 63“ neutrale Quelle nach 08.12. suchen, sonst gegen Reserve tauschen. Nach Bundesrat 18.12.: #4394, #4397, #4398 prüfen. Porto #4396 vor 17.12. auf Genehmigung prüfen. Langvideo: Skript beim Betreiber zur Freigabe |
 
 ## Nachtrag 06.12.2026

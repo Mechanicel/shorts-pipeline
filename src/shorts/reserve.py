@@ -75,8 +75,9 @@ def today_covered(db: Database, channel: str, now: datetime) -> Topic | None:
 
 def autopilot_slot(now: datetime) -> datetime | None:
     """Heute 14:00, sonst die nächste volle Stunde bis 17:00 (Berlin); None, wenn heute nichts mehr geht."""
+    from .countdown import episode_time
     local = now.astimezone(BERLIN)
-    first = datetime.combine(local.date(), AUTOPILOT_TIME, tzinfo=BERLIN)
+    first = datetime.combine(local.date(), episode_time(local.date()), tzinfo=BERLIN)  # Slot-Test 14:00/16:00
     if first >= local + MIN_LEAD:
         return first
     earliest = local + MIN_LEAD

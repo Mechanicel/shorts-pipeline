@@ -274,9 +274,9 @@ def safe_sync(db: Database, channel: ChannelConfig, **kw) -> SyncResult | None:
         return None
     if "client" not in kw:  # Tests mit Fake-Client posten nichts
         try:  # Frage-Kommentar automatisch, sobald ein Video öffentlich ist (Auftrag 13.12.2026)
-            from .comments import post_question_comments
+            from .comments import post_extra_comments, post_question_comments
             from .config import Settings
-            for line in post_question_comments(db, Settings(), channel):
+            for line in post_question_comments(db, Settings(), channel) + post_extra_comments(db, Settings(), channel):
                 log.info("Kommentare: %s", line)
         except Exception:
             log.exception("Frage-Kommentare fehlgeschlagen")

@@ -215,9 +215,14 @@ def cmd_check_public(args, settings) -> int:
 
 def _comments_daily(settings, db, channel) -> None:
     """Frage-Kommentare nachholen + Antwort-Entwürfe (Auftrag 13.12.2026). Fehler stoppen nichts."""
-    from .comments import MissingCommentScope, post_question_comments, run_replies
+    from .comments import MissingCommentScope, post_extra_comments, post_question_comments, run_replies
+    from .slottest import maybe_send_verdict
     try:
-        for line in post_question_comments(db, settings, channel):
+        maybe_send_verdict(db, settings, channel.key)
+    except Exception:
+        log.exception("Slot-Test-Fazit fehlgeschlagen")
+    try:
+        for line in post_question_comments(db, settings, channel) + post_extra_comments(db, settings, channel):
             log.info("Kommentare: %s", line)
         log.info("Antworten: %s", run_replies(db, settings, channel))
     except MissingCommentScope as exc:
@@ -246,13 +251,21 @@ def cmd_score(args, settings) -> int:
 
 
 def cmd_comments(args, settings) -> int:
-    """Kommentare: post (fällige Fragen posten), replies (Antwort-Entwürfe als Sammelnachricht), set ID 'Frage'."""
-    from .comments import post_question_comments, run_replies
+    """Kommentare: post (fällige Fragen posten), replies (Antwort-Entwürfe als Sammelnachricht), set ID 'Frage',
+    extra --video ID 'Frage' [--crossref 1,2 --crossref-text '…'] (Video ohne DB-Thema, z. B. Langvideo)."""
+    from .comments import add_extra, post_extra_comments, post_question_comments, run_replies
     from .result import OK, report
 
     db, channel = _db(settings, False), get_channel(args.channel)
+    if args.action == "extra":
+        if not args.video or not args.value:
+            raise ValueError("comments extra --video YOUTUBE_ID 'Frage-Text'")
+        refs = [int(x) for x in args.crossref.split(",") if x.strip()]
+        add_extra(db, channel.key, args.video, args.value, refs, args.crossref_text)
+        report(OK, f"{args.video}: Frage vorgemerkt (wird gepostet, sobald öffentlich), Verweise in {len(refs)} Shorts")
+        return 0
     if args.action == "post":
-        lines = post_question_comments(db, settings, channel)
+        lines = post_question_comments(db, settings, channel) + post_extra_comments(db, settings, channel)
         report(OK, "; ".join(lines) or "Keine fälligen Frage-Kommentare")
     elif args.action == "replies":
         report(OK, run_replies(db, settings, channel))
@@ -879,9 +892,12 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--reason", default="")
     sp.add_argument("--excluded", default="", help="Grund, warum das Thema trotz Score raus ist")
     sp = add("comments", cmd_comments, "Frage-Kommentare posten, Antwort-Entwürfe (Sammelnachricht), Frage setzen")
-    sp.add_argument("action", choices=["post", "replies", "set"])
-    sp.add_argument("value", nargs="?", default="", help="set: Frage-Text")
+    sp.add_argument("action", choices=["post", "replies", "set", "extra"])
+    sp.add_argument("value", nargs="?", default="", help="set/extra: Frage-Text")
     sp.add_argument("--topic-id", type=int, help="set: Thema")
+    sp.add_argument("--video", default="", help="extra: YouTube-ID des Videos ohne DB-Thema")
+    sp.add_argument("--crossref", default="", help="extra: Themen-IDs, deren Frage-Kommentar auf das Video verweist")
+    sp.add_argument("--crossref-text", default="", help="extra: Verweis-Satz (ohne Link)")
     sp = add("check-public", cmd_check_public, "YouTube-Abgleich + Reserve-Autopilot + Vorrat + Analytics (täglich)")
     sp.add_argument("--id", action="append", default=[], help="zusätzliche YouTube-Video-ID")
     sp.add_argument("--no-autopilot", action="store_true", help="Lücke heute NICHT mit einem Reserve-Video füllen")

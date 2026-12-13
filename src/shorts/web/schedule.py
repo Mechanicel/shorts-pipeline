@@ -24,7 +24,44 @@ _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 # Planung (seit 30.11.2026): ein Video pro Tag zur Standard-Uhrzeit, Termine je Video frei wählbar.
 # Vorschläge liegen im Fenster 10–17 Uhr; außerhalb wird gewarnt, aber erlaubt.
-DEFAULT_PLAN = {"time": "14:00", "window_from": "10:00", "window_to": "17:00", "days": list(DAYS)}
+DEFAULT_PLAN = {"time": "14:00", "window_from": "10:00", "window_to": "17:00", "days": list(DAYS),
+                # Langvideo (Auftrag 13.12.2026, Studio: Spitze 17–19 Uhr, So 16–20 Uhr): Standard So 15:30, Ausweich Di/Do
+                "longform_day": "sun", "longform_time": "15:30", "longform_alt": ["tue", "thu"]}
+
+
+def longform_taken(data_dir) -> set[str]:
+    """Belegte Langvideo-Termine ('JJJJ-MM-TT HH:MM' Berlin) aus data/longform/*/upload.json."""
+    import json
+    from datetime import datetime
+    from pathlib import Path
+    out = set()
+    for f in Path(data_dir, "longform").glob("*/upload.json"):
+        try:
+            iso = json.loads(f.read_text()).get("publish_at")
+        except ValueError:
+            continue
+        if iso:
+            out.add(datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(BERLIN).strftime("%Y-%m-%d %H:%M"))
+    return out
+
+
+def next_longform_slots(plan: dict[str, Any], now, taken: set[str] | None = None, n: int = 3) -> list:
+    """Nächste Langvideo-Termine (Berlin, ≥ 2 h Vorlauf): erst der Standardtag, dann die Ausweichtage."""
+    from datetime import datetime, timedelta
+    hh, mm = (int(x) for x in plan.get("longform_time", "15:30").split(":"))
+    days = [plan.get("longform_day", "sun")] + [d for d in plan.get("longform_alt", []) if d != plan.get("longform_day")]
+    local = now.astimezone(BERLIN)
+    out = []
+    for day in days:
+        for k in range(0, 15):
+            cand = (local + timedelta(days=k)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if DAYS[cand.weekday()] != day or cand < local + timedelta(hours=2):
+                continue
+            if taken and cand.strftime("%Y-%m-%d %H:%M") in taken:
+                continue
+            out.append(cand)
+            break
+    return sorted(out)[:n] if out else []
 
 
 def plan_slots(plan: dict[str, Any]) -> list[str]:
@@ -76,6 +113,10 @@ def validate_schedule(s: dict[str, Any]) -> list[str]:
             problems.append(f"Veröffentlichung: {name} im Format HH:MM angeben.")
     if not plan["days"] or any(d not in DAYS for d in plan["days"]):
         problems.append("Veröffentlichung: mindestens einen Wochentag wählen.")
+    if plan.get("longform_day") not in DAYS or any(d not in DAYS for d in plan.get("longform_alt", [])):
+        problems.append("Langvideo: Wochentag ungültig.")
+    if not _TIME.match(plan.get("longform_time") or ""):
+        problems.append("Langvideo: Uhrzeit im Format HH:MM angeben.")
     if not problems and plan["window_from"] >= plan["window_to"]:
         problems.append("Veröffentlichung: Fenster „von“ muss vor „bis“ liegen.")
     s["publish_slots"] = plan_slots(plan)

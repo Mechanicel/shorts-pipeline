@@ -58,6 +58,16 @@
       </fieldset>
       {% if plan_warn %}<p class="note" style="margin:12px 0 0">{{ plan_warn }}</p>{% endif %}
       {% if preview %}<p class="muted" style="margin:16px 0 0">Nächste freie Tage: {% for p in preview %}{{ p | dt }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+      <h3 style="margin:24px 0 8px;font-size:15px;font-weight:500">Langvideo</h3>
+      <div class="row-12">
+        <label for="longform_day">Standardtag</label>
+        <select id="longform_day" name="longform_day">{% for d in days %}<option value="{{ d }}" {% if d == sched.plan.longform_day %}selected{% endif %}>{{ day_labels[d] }}</option>{% endfor %}</select>
+        <label for="longform_time">Uhrzeit</label> <input type="time" id="longform_time" name="longform_time" value="{{ sched.plan.longform_time }}" required>
+      </div>
+      <fieldset style="border:0;padding:0;margin:12px 0 0"><legend class="muted" style="margin-bottom:8px">Ausweichtage</legend>
+        <div class="row-12">{% for d in days %}<label><input type="checkbox" name="longform_alt_{{ d }}" {% if d in sched.plan.longform_alt %}checked{% endif %}> {{ day_labels[d] }}</label>{% endfor %}</div>
+      </fieldset>
+      {% if longform_preview %}<p class="muted" style="margin:12px 0 0">Vorschlag für das nächste Langvideo: {% for p in longform_preview %}{{ p | dt }}{% if not loop.last %} · {% endif %}{% endfor %} · hochladen mit <code>--upload auto</code></p>{% endif %}
     </section>
   </div>
   <div style="margin-top:16px"><button>Speichern</button></div>

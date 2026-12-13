@@ -34,10 +34,21 @@ def days_left(publish_iso: str) -> int:
     return (TARGET - day).days
 
 
+SLOT_TEST_START = date(2026, 12, 16)  # Auftrag 13.12.2026: Countdown-/Tagesslot wechselt tageweise 16:00 / 14:00
+SLOT_TEST_TIMES = (time(16, 0), time(14, 0))
+
+
+def episode_time(day: date) -> time:
+    """Uhrzeit des Tagesslots: vor dem Test 14:00, ab 16.12. abwechselnd 16:00 (Mi 16.), 14:00 (Do 17.), …"""
+    if day < SLOT_TEST_START:
+        return EPISODE_TIME
+    return SLOT_TEST_TIMES[(day - SLOT_TEST_START).days % 2]
+
+
 def slot_for(day: date) -> str:
-    """Termin einer Folge: 14:00 Berliner Zeit als UTC-ISO."""
+    """Termin einer Folge (Berliner Zeit, Slot-Test beachtet) als UTC-ISO."""
     from .upload import to_utc_iso
-    return to_utc_iso(datetime.combine(day, EPISODE_TIME, tzinfo=BERLIN))
+    return to_utc_iso(datetime.combine(day, episode_time(day), tzinfo=BERLIN))
 
 
 def compose_title(core: str, n: int) -> str:
